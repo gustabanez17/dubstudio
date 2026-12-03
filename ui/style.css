@@ -228,7 +228,7 @@ nav button.has-update span::after { content: ""; display: inline-block; width: 7
 .upd-head { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
 .upd-head img { width: 48px; height: 48px; border-radius: 12px; box-shadow: var(--glow); }
 .upd-head h3 { margin: 0 0 3px; }
-.upd-notes { white-space: pre-wrap; max-height: 160px; overflow: auto; background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 10px; font-size: 13.5px; margin-bottom: 14px; }
+.upd-text { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .upd-progress { margin-bottom: 4px; }
 .upd-bar { height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }
 .upd-bar i { display: block; height: 100%; width: 0; background: var(--grad); box-shadow: var(--glow); transition: width .25s ease; }

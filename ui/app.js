@@ -669,6 +669,7 @@ async function viewSettings() {
 // ---------- updates ----------
 // The app checks GitHub on start and every 30 min. A new version opens a pop-up: "Atualizar agora" downloads the
 // small update package, installs it and restarts the app by itself (waiting for any video still processing).
+// It only says a new version exists: what changed stays out of the pop-up.
 let UPDATE = null, UPD_LATER = null, UPD_BUSY = false;
 const UPDATE_EVERY = 30 * 60 * 1000;
 async function checkUpdate(manual) {
@@ -694,7 +695,7 @@ function updatePopup(u, startNow = false) {
   el.innerHTML = `<div class="modal-card upd-card">
     <div class="upd-head"><img src="img/icon.png" alt=""><div><h3>Nova versão disponível</h3>
       <div class="muted">Versão ${esc(u.current)} → <b>${esc(u.latest)}</b></div></div></div>
-    ${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ""}
+    <p class="upd-text">Há uma nova versão do Dubstudio pronta para instalar. Leva poucos segundos e o app reinicia sozinho.</p>
     <div class="upd-progress hidden"><div class="upd-bar"><i></i></div><div class="upd-msg muted"></div></div>
     <div class="upd-actions"><button class="btn" id="upd-later">Depois</button><button class="btn primary" id="upd-now">Atualizar agora</button></div>
   </div>`;
