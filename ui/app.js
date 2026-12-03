@@ -136,11 +136,17 @@ const dateOf = (j) => ((j.light === "verde" && j.done_at) || j.updated_at || "")
 
 async function viewVideos() {
   const [jobs, creators] = await Promise.all([call("list_jobs"), call("list_creators")]);
-  state.vidStatus ||= "todos"; state.vidPeriod ||= "tudo";
+  state.vidStatus ||= "todos"; state.vidPeriod ||= "tudo"; state.vidCreator ||= "todos";
   const range = periodRange(state.vidPeriod);
-  const inPeriod = jobs.filter((j) => !range || (dateOf(j) >= range[0] && dateOf(j) <= range[1]));
-  const count = (s) => inPeriod.filter((j) => lightOf(j) === s).length;
-  const shown = inPeriod.filter((j) => state.vidStatus === "todos" || lightOf(j) === state.vidStatus);
+  // youtuber + period first; the status counts are shown for what is left
+  const base = jobs.filter((j) => (state.vidCreator === "todos" || String(j.creator_id) === state.vidCreator)
+    && (!range || (dateOf(j) >= range[0] && dateOf(j) <= range[1])));
+  const statusOf = (j) => lightOf(j) || "processando";
+  const count = (s) => base.filter((j) => statusOf(j) === s).length;
+  const shown = base.filter((j) => state.vidStatus === "todos" || statusOf(j) === state.vidStatus);
+  const STATUS_OPTS = { todos: "Todos", vermelho: "🔴 Não iniciado", amarelo: "🟡 Em andamento", verde: "🟢 Concluído", processando: "⏳ Em processamento" };
+  const filtered = state.vidStatus !== "todos" || state.vidPeriod !== "tudo" || state.vidCreator !== "todos";
+  const creatorName = (creators.find((c) => String(c.id) === state.vidCreator) || {}).name;
   const statusCell = (j) => {
     const l = lightOf(j);
     if (!l) return `<span class="pill">⏳ ${esc(j.status)}</span>`;
@@ -150,18 +156,29 @@ async function viewVideos() {
     const full = j.phrases && n === j.phrases;
     return `<span class="lg ${full ? "full" : n ? "part" : ""}">${esc(LANGS[l] || l)} ${full ? "✓" : `${n}/${j.phrases}`}</span>`;
   }).join("") || "-";
+  const summary = () => {
+    const parts = [`${shown.length} vídeo(s)`];
+    if (creatorName) parts.push(`de ${esc(creatorName)}`);
+    let s = parts.join(" ");
+    if (range) s += ` · ${count("verde")} concluído(s) ${periodText(state.vidPeriod, range)}`;
+    return s + ".";
+  };
 
   $("#main").innerHTML = `
     <div class="row spread"><div><h1>Vídeos</h1><p class="sub">Cole o link do YouTube (ou o roteiro): o app transcreve, encaixa no tempo e adapta a tradução para cada idioma. Você revisa lado a lado e exporta para o Premiere.</p></div>
     <button class="btn primary" id="new-job">+ Novo vídeo</button></div>
     ${jobs.length ? `<div class="vfilters">
-      <div class="tabs">${["todos", "vermelho", "amarelo", "verde"].map((s) => `<button data-vs="${s}" class="${s === state.vidStatus ? "active" : ""}">${s === "todos" ? `Todos (${inPeriod.length})`
-        : `<span class="dot d-${s}"></span>${LIGHTS[s].label} (${count(s)})`}</button>`).join("")}</div>
-      <div class="vperiod"><span class="muted small">Período</span>
-        <select id="v-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === state.vidPeriod ? "selected" : ""}>${v}</option>`).join("")}</select>
-        ${state.vidPeriod === "custom" ? `<input type="date" id="v-from" value="${esc(state.vidFrom || "")}"><span class="muted small">até</span><input type="date" id="v-to" value="${esc(state.vidTo || "")}">` : ""}
-      </div></div>
-      ${range ? `<p class="small muted vsummary">${count("verde")} vídeo(s) concluído(s) ${periodText(state.vidPeriod, range)}.</p>` : ""}` : ""}
+      <label class="vf"><span class="muted small">Youtuber</span>
+        <select id="v-creator"><option value="todos">Todos</option>${creators.map((c) => `<option value="${c.id}" ${String(c.id) === state.vidCreator ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+      <label class="vf"><span class="muted small">Status</span>
+        <select id="v-status">${Object.entries(STATUS_OPTS).filter(([k]) => k !== "processando" || count(k) || state.vidStatus === k)
+          .map(([k, v]) => `<option value="${k}" ${k === state.vidStatus ? "selected" : ""}>${v} (${k === "todos" ? base.length : count(k)})</option>`).join("")}</select></label>
+      <label class="vf"><span class="muted small">Período</span>
+        <select id="v-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === state.vidPeriod ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      ${state.vidPeriod === "custom" ? `<div class="vf dates"><input type="date" id="v-from" value="${esc(state.vidFrom || "")}"><span class="muted small">até</span><input type="date" id="v-to" value="${esc(state.vidTo || "")}"></div>` : ""}
+      ${filtered ? `<button class="btn small" id="v-clear">Limpar filtros</button>` : ""}
+    </div>
+    ${filtered ? `<p class="small muted vsummary">${summary()}</p>` : ""}` : ""}
     <div class="card">${!jobs.length ? `<div class="empty">Nenhum vídeo ainda. ${creators.length ? "Clique em “Novo vídeo”." : "Comece cadastrando um youtuber na aba Youtubers."}</div>`
       : !shown.length ? `<div class="empty">Nenhum vídeo com esse filtro.</div>`
       : `<table><tr><th>Vídeo</th><th>Youtuber</th><th>Status</th><th>Prontos por idioma</th><th>Concluído em</th><th>Atualizado</th></tr>
@@ -172,10 +189,11 @@ async function viewVideos() {
         <td class="time">${esc((j.updated_at || "").replace("T", " ").slice(0, 16))}</td></tr>`).join("")}</table>`}</div>`;
   $$("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => go("videos", { jobId: +tr.dataset.id, lang: null })));
   $("#new-job").addEventListener("click", () => newJobModal(creators));
-  $$("[data-vs]").forEach((b) => (b.onclick = () => { state.vidStatus = b.dataset.vs; viewVideos(); }));
-  const per = $("#v-period");
-  if (per) per.onchange = () => { state.vidPeriod = per.value; viewVideos(); };
-  for (const [id, key] of [["#v-from", "vidFrom"], ["#v-to", "vidTo"]]) { const el = $(id); if (el) el.onchange = () => { state[key] = el.value; viewVideos(); }; }
+  for (const [id, key] of [["#v-creator", "vidCreator"], ["#v-status", "vidStatus"], ["#v-period", "vidPeriod"], ["#v-from", "vidFrom"], ["#v-to", "vidTo"]]) {
+    const el = $(id); if (el) el.onchange = () => { state[key] = el.value; viewVideos(); };
+  }
+  const clear = $("#v-clear");
+  if (clear) clear.onclick = () => { Object.assign(state, { vidCreator: "todos", vidStatus: "todos", vidPeriod: "tudo", vidFrom: "", vidTo: "" }); viewVideos(); };
 }
 
 function langChecks(selected) {

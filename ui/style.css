@@ -244,11 +244,12 @@ nav button.has-update span::after { content: ""; display: inline-block; width: 7
 .l-verde { border-color: #34d39966; background: var(--green-bg); }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
 .d-vermelho { background: var(--red); } .d-amarelo { background: var(--yellow); } .d-verde { background: var(--green); }
-.vfilters { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 18px 0 6px; }
-.vfilters .tabs { margin: 0; }
-.vperiod { display: flex; align-items: center; gap: 8px; }
-.vperiod select { width: auto; min-width: 170px; }
-.vperiod input[type=date] { width: auto; color-scheme: dark; }
+.vfilters { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 20px 0 8px; }
+.vf { display: flex; flex-direction: column; gap: 4px; }
+.vf select { width: auto; min-width: 180px; }
+.vf.dates { flex-direction: row; align-items: center; gap: 8px; }
+.vf input[type=date] { width: auto; color-scheme: dark; }
+#v-clear { margin-bottom: 4px; }
 .vsummary { margin: 4px 0 10px; }
 td.langs { line-height: 1.9; }
 .lg { display: inline-block; margin: 0 6px 0 0; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }

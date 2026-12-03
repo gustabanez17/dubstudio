@@ -38,7 +38,8 @@
         leads_min_subscribers: 50000, leads_query_terms: ["roblox", "minecraft"], leads_exclude_words: ["react", "cortes"],
         email_template_subject: "Dublagem do seu canal para outros idiomas", email_template_body: "Olá, {canal}!\n\n...", last_leads_run: "2099-01-01" },
       creators: [{ id: 1, name: "Youtuber Exemplo (demo)", channel_url: "https://www.youtube.com/@exemplo", languages: ["en", "es"], cps: {},
-        glossary: "Clube Brookies => Clube Brookhaven\nMinicraft => Minecraft\nBrookhaven = mapa do Roblox, não traduzir\nmano do céu = bordão de surpresa, adaptar", style_notes: "Animado, público jovem" }],
+        glossary: "Clube Brookies => Clube Brookhaven\nMinicraft => Minecraft\nBrookhaven = mapa do Roblox, não traduzir\nmano do céu = bordão de surpresa, adaptar", style_notes: "Animado, público jovem" },
+        { id: 2, name: "Gamer Turbo (demo)", channel_url: "https://www.youtube.com/@exemplo2", languages: ["en", "ja"], cps: {}, glossary: "", style_notes: "" }],
       jobs: [{ id: 1, title: "NOVA ATUALIZAÇÃO DE FESTA no BROOKHAVEN (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
         segments, parts_done: { "en:1": true }, translations: { en: { ...adapted }, es: {} },
         tr_src: { en: Object.fromEntries(Object.keys(adapted).map((k) => [k, texts[k - 1]])) }, updated_at: "2026-12-03T10:00:00", done_at: "" },
@@ -48,7 +49,7 @@
           parts_done: Object.fromEntries(["en", "es"].flatMap((l) => segments.map((s) => [`${l}:${s.id}`, true]))),
           updated_at: "2026-11-21T18:30:00", done_at: "2026-11-21T18:30:00" },
         // nothing done yet
-        { id: 3, title: "PASSEI 24 HORAS NO ROBLOX (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
+        { id: 3, title: "PASSEI 24 HORAS NO ROBLOX (demo)", creator_id: 2, status: "em revisão", video_path: "demo.mp4", source_url: "",
           segments: JSON.parse(JSON.stringify(segments)), translations: { en: {}, ja: {} }, tr_src: {}, parts_done: {},
           updated_at: "2026-12-01T09:15:00", done_at: "" }],
       leads: [{ id: 1, title: "Canal Exemplo Gamer", url: "https://www.youtube.com/@exemplo", subscribers: 1250000, category: "gaming", score: 85,
@@ -113,7 +114,7 @@
       }),
       restart: async () => { location.reload(); return true; },
       test_translation: async () => ({ engine: "Google Tradutor (literal)", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
-      list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator: "Youtuber Exemplo (demo)", status: j.status, phrases: j.segments.length,
+      list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator_id: j.creator_id, creator: (db.creators.find((c) => c.id === j.creator_id) || {}).name, status: j.status, phrases: j.segments.length,
         updated_at: j.updated_at, done_at: j.done_at || "", ...progressOf(j),
         languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) }))
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
