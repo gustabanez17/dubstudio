@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS rejected_channels (
 
 MIGRATIONS = [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_done", "TEXT DEFAULT '{}'"),
               ("creators", "cps", "TEXT DEFAULT '{}'"),
-              ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''")]
+              ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''"),
+              ("jobs", "done_at", "TEXT DEFAULT ''")]
 
 _conn = None
 _conn_path = None
@@ -154,16 +155,44 @@ def delete_creator(cid):
 
 
 # ---------- jobs ----------
+def progress(segments, translations, parts_done):
+    """How much is finished ("traduzido + voz gerada" checked) per language, and the traffic light:
+    vermelho = nothing done, amarelo = partly done, verde = every paragraph done in every language."""
+    ids = [str(s["id"]) for s in segments]
+    done = {lang: sum(1 for i in ids if parts_done.get(f"{lang}:{i}")) for lang in translations}
+    total = len(ids) * len(done)
+    count = sum(done.values())
+    light = "vermelho" if count == 0 else "verde" if count == total else "amarelo"
+    return done, light
+
+
+def _sync_done_at(jid):
+    """Remember when a video became fully done (cleared again if something is unchecked or a language is added)."""
+    r = q("SELECT segments, translations, parts_done, done_at FROM jobs WHERE id=?", (jid,), one=True)
+    if not r:
+        return
+    _, light = progress(json.loads(r["segments"] or "[]"), json.loads(r["translations"] or "{}"),
+                        json.loads(r["parts_done"] or "{}"))
+    if light == "verde" and not r["done_at"]:
+        x("UPDATE jobs SET done_at=? WHERE id=?", (now(), jid))
+    elif light != "verde" and r["done_at"]:
+        x("UPDATE jobs SET done_at='' WHERE id=?", (jid,))
+
+
 def list_jobs():
-    rows = q("""SELECT j.id, j.title, j.status, j.updated_at, j.creator_id, j.video_path, j.translations,
-                       j.segments, c.name AS creator
+    rows = q("""SELECT j.id, j.title, j.status, j.created_at, j.updated_at, j.done_at, j.creator_id, j.video_path,
+                       j.translations, j.segments, j.parts_done, c.name AS creator
                 FROM jobs j LEFT JOIN creators c ON c.id=j.creator_id ORDER BY j.updated_at DESC""")
     out = []
     for r in rows:
         tr = json.loads(r.pop("translations") or "{}")
-        n = len(json.loads(r.pop("segments") or "[]"))
-        r["phrases"] = n
+        segs = json.loads(r.pop("segments") or "[]")
+        r["phrases"] = len(segs)
         r["languages"] = {lang: sum(1 for v in t.values() if v.strip()) for lang, t in tr.items()}
+        r["done"], r["light"] = progress(segs, tr, json.loads(r.pop("parts_done") or "{}"))
+        if r["light"] == "verde" and not r["done_at"]:  # finished before this column existed
+            r["done_at"] = r["updated_at"]
+            x("UPDATE jobs SET done_at=? WHERE id=?", (r["done_at"], r["id"]))
         out.append(r)
     return out
 
@@ -188,6 +217,8 @@ def update_job(jid, **fields):
     vals.append(now())
     vals.append(jid)
     x(f"UPDATE jobs SET {', '.join(sets)} WHERE id=?", vals)
+    if fields.keys() & {"segments", "translations", "parts_done"}:
+        _sync_done_at(jid)
 
 
 def delete_job(jid):

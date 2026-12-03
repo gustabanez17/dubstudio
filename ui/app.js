@@ -104,19 +104,78 @@ async function playRange(start, end) {
 // =====================================================================
 // VÍDEOS (lista)
 // =====================================================================
+const LIGHTS = {
+  vermelho: { label: "Não iniciado", icon: "" },
+  amarelo: { label: "Em andamento", icon: "" },
+  verde: { label: "Concluído", icon: `<svg viewBox="0 0 24 24" width="12" height="12"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` },
+};
+const PERIODS = { tudo: "Todo o período", hoje: "Hoje", "7d": "Últimos 7 dias", "30d": "Últimos 30 dias", mes: "Este mês", mes_passado: "Mês passado", custom: "Personalizado…" };
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const brDate = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
+function periodRange(p) {
+  const now = new Date(), today = ymd(now), back = (n) => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
+  if (p === "hoje") return [today, today];
+  if (p === "7d") return [back(6), today];
+  if (p === "30d") return [back(29), today];
+  if (p === "mes") return [ymd(new Date(now.getFullYear(), now.getMonth(), 1)), today];
+  if (p === "mes_passado") return [ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)), ymd(new Date(now.getFullYear(), now.getMonth(), 0))];
+  if (p === "custom") return [state.vidFrom || "", state.vidTo || "9999-12-31"];
+  return null;
+}
+function periodText(p, range) {
+  if (p !== "custom") return { hoje: "hoje", "7d": "nos últimos 7 dias", "30d": "nos últimos 30 dias", mes: "neste mês", mes_passado: "no mês passado" }[p] || "";
+  if (state.vidFrom && state.vidTo) return `de ${brDate(state.vidFrom)} a ${brDate(state.vidTo)}`;
+  if (state.vidFrom) return `desde ${brDate(state.vidFrom)}`;
+  if (state.vidTo) return `até ${brDate(state.vidTo)}`;
+  return "todo o período";
+}
+// a video in review shows the traffic light; one still being processed shows what it is doing
+const lightOf = (j) => (j.status === "em revisão" ? j.light : null);
+// the period looks at when the video was finished (Concluído) or, for the others, when it was last changed
+const dateOf = (j) => ((j.light === "verde" && j.done_at) || j.updated_at || "").slice(0, 10);
+
 async function viewVideos() {
   const [jobs, creators] = await Promise.all([call("list_jobs"), call("list_creators")]);
+  state.vidStatus ||= "todos"; state.vidPeriod ||= "tudo";
+  const range = periodRange(state.vidPeriod);
+  const inPeriod = jobs.filter((j) => !range || (dateOf(j) >= range[0] && dateOf(j) <= range[1]));
+  const count = (s) => inPeriod.filter((j) => lightOf(j) === s).length;
+  const shown = inPeriod.filter((j) => state.vidStatus === "todos" || lightOf(j) === state.vidStatus);
+  const statusCell = (j) => {
+    const l = lightOf(j);
+    if (!l) return `<span class="pill">⏳ ${esc(j.status)}</span>`;
+    return `<span class="light l-${l}">${LIGHTS[l].icon ? `<b>${LIGHTS[l].icon}</b>` : "<i></i>"}${LIGHTS[l].label}</span>`;
+  };
+  const langsCell = (j) => Object.entries(j.done || {}).map(([l, n]) => {
+    const full = j.phrases && n === j.phrases;
+    return `<span class="lg ${full ? "full" : n ? "part" : ""}">${esc(LANGS[l] || l)} ${full ? "✓" : `${n}/${j.phrases}`}</span>`;
+  }).join("") || "-";
+
   $("#main").innerHTML = `
     <div class="row spread"><div><h1>Vídeos</h1><p class="sub">Cole o link do YouTube (ou o roteiro): o app transcreve, encaixa no tempo e adapta a tradução para cada idioma. Você revisa lado a lado e exporta para o Premiere.</p></div>
     <button class="btn primary" id="new-job">+ Novo vídeo</button></div>
-    <div class="card">${jobs.length ? `<table><tr><th>Vídeo</th><th>Youtuber</th><th>Status</th><th>Tradução</th><th>Atualizado</th></tr>
-      ${jobs.map((j) => `<tr class="clickable" data-id="${j.id}"><td>${esc(j.title)}</td><td>${esc(j.creator || "-")}</td>
-        <td><span class="pill">${esc(j.status)}</span></td>
-        <td class="small">${Object.entries(j.languages).map(([l, n]) => `${esc(LANGS[l] || l)} ${n}/${j.phrases}`).join(" · ") || "-"}</td>
-        <td class="time">${esc(j.updated_at.replace("T", " "))}</td></tr>`).join("")}</table>`
-      : `<div class="empty">Nenhum vídeo ainda. ${creators.length ? "Clique em “Novo vídeo”." : "Comece cadastrando um youtuber na aba Youtubers."}</div>`}</div>`;
+    ${jobs.length ? `<div class="vfilters">
+      <div class="tabs">${["todos", "vermelho", "amarelo", "verde"].map((s) => `<button data-vs="${s}" class="${s === state.vidStatus ? "active" : ""}">${s === "todos" ? `Todos (${inPeriod.length})`
+        : `<span class="dot d-${s}"></span>${LIGHTS[s].label} (${count(s)})`}</button>`).join("")}</div>
+      <div class="vperiod"><span class="muted small">Período</span>
+        <select id="v-period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === state.vidPeriod ? "selected" : ""}>${v}</option>`).join("")}</select>
+        ${state.vidPeriod === "custom" ? `<input type="date" id="v-from" value="${esc(state.vidFrom || "")}"><span class="muted small">até</span><input type="date" id="v-to" value="${esc(state.vidTo || "")}">` : ""}
+      </div></div>
+      ${range ? `<p class="small muted vsummary">${count("verde")} vídeo(s) concluído(s) ${periodText(state.vidPeriod, range)}.</p>` : ""}` : ""}
+    <div class="card">${!jobs.length ? `<div class="empty">Nenhum vídeo ainda. ${creators.length ? "Clique em “Novo vídeo”." : "Comece cadastrando um youtuber na aba Youtubers."}</div>`
+      : !shown.length ? `<div class="empty">Nenhum vídeo com esse filtro.</div>`
+      : `<table><tr><th>Vídeo</th><th>Youtuber</th><th>Status</th><th>Prontos por idioma</th><th>Concluído em</th><th>Atualizado</th></tr>
+      ${shown.map((j) => `<tr class="clickable" data-id="${j.id}"><td>${esc(j.title)}</td><td>${esc(j.creator || "-")}</td>
+        <td>${statusCell(j)}</td>
+        <td class="small langs">${langsCell(j)}</td>
+        <td class="time">${j.light === "verde" ? brDate(j.done_at) : "—"}</td>
+        <td class="time">${esc((j.updated_at || "").replace("T", " ").slice(0, 16))}</td></tr>`).join("")}</table>`}</div>`;
   $$("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => go("videos", { jobId: +tr.dataset.id, lang: null })));
   $("#new-job").addEventListener("click", () => newJobModal(creators));
+  $$("[data-vs]").forEach((b) => (b.onclick = () => { state.vidStatus = b.dataset.vs; viewVideos(); }));
+  const per = $("#v-period");
+  if (per) per.onchange = () => { state.vidPeriod = per.value; viewVideos(); };
+  for (const [id, key] of [["#v-from", "vidFrom"], ["#v-to", "vidTo"]]) { const el = $(id); if (el) el.onchange = () => { state[key] = el.value; viewVideos(); }; }
 }
 
 function langChecks(selected) {

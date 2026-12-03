@@ -41,12 +41,32 @@
         glossary: "Clube Brookies => Clube Brookhaven\nMinicraft => Minecraft\nBrookhaven = mapa do Roblox, não traduzir\nmano do céu = bordão de surpresa, adaptar", style_notes: "Animado, público jovem" }],
       jobs: [{ id: 1, title: "NOVA ATUALIZAÇÃO DE FESTA no BROOKHAVEN (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
         segments, parts_done: { "en:1": true }, translations: { en: { ...adapted }, es: {} },
-        tr_src: { en: Object.fromEntries(Object.keys(adapted).map((k) => [k, texts[k - 1]])) }, updated_at: "2026-12-03T10:00:00" }],
+        tr_src: { en: Object.fromEntries(Object.keys(adapted).map((k) => [k, texts[k - 1]])) }, updated_at: "2026-12-03T10:00:00", done_at: "" },
+        // finished last month: every paragraph checked in both languages
+        { id: 2, title: "CONSTRUÍ UMA CASA SECRETA no MINECRAFT (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
+          segments: JSON.parse(JSON.stringify(segments)), translations: { en: {}, es: {} }, tr_src: {},
+          parts_done: Object.fromEntries(["en", "es"].flatMap((l) => segments.map((s) => [`${l}:${s.id}`, true]))),
+          updated_at: "2026-11-21T18:30:00", done_at: "2026-11-21T18:30:00" },
+        // nothing done yet
+        { id: 3, title: "PASSEI 24 HORAS NO ROBLOX (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
+          segments: JSON.parse(JSON.stringify(segments)), translations: { en: {}, ja: {} }, tr_src: {}, parts_done: {},
+          updated_at: "2026-12-01T09:15:00", done_at: "" }],
       leads: [{ id: 1, title: "Canal Exemplo Gamer", url: "https://www.youtube.com/@exemplo", subscribers: 1250000, category: "gaming", score: 85,
         reason: "gaming, 8/10 vídeos recentes de jogos, só áudio em português", email: "contato@exemplo.com", found_on: "2026-12-02", status: "novo",
         email_draft_subject: "Dublagem do seu canal para outros idiomas", email_draft_body: "Olá, Canal Exemplo Gamer!\n\n..." }],
     };
     const job = (id) => db.jobs.find((j) => j.id === id);
+    // same rule as app/db.py progress(): vermelho nothing done, amarelo partly, verde everything in every language
+    const progressOf = (j) => {
+      const done = Object.fromEntries(Object.keys(j.translations).map((l) => [l, j.segments.filter((s) => j.parts_done[`${l}:${s.id}`]).length]));
+      const count = Object.values(done).reduce((a, b) => a + b, 0), total = j.segments.length * Object.keys(done).length;
+      return { done, light: count === 0 ? "vermelho" : count === total ? "verde" : "amarelo" };
+    };
+    const touch = (j) => {
+      j.updated_at = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+      const { light } = progressOf(j);
+      if (light === "verde" && !j.done_at) j.done_at = j.updated_at; else if (light !== "verde") j.done_at = "";
+    };
     const clone = (x) => JSON.parse(JSON.stringify(x));
     const copy = async (text) => { try { await navigator.clipboard.writeText(text); } catch (e) { console.log(text); } };
     let taskN = 0;
@@ -93,8 +113,10 @@
       }),
       restart: async () => { location.reload(); return true; },
       test_translation: async () => ({ engine: "Google Tradutor (literal)", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
-      list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator: "Youtuber Exemplo (demo)", status: j.status, phrases: j.segments.length, updated_at: j.updated_at,
-        languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) })),
+      list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator: "Youtuber Exemplo (demo)", status: j.status, phrases: j.segments.length,
+        updated_at: j.updated_at, done_at: j.done_at || "", ...progressOf(j),
+        languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) }))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       list_creators: async () => clone(db.creators),
       save_creator: async (c) => { if (c.id) Object.assign(db.creators.find((x) => x.id === c.id), c); else db.creators.push({ ...c, id: db.creators.length + 1, cps: {} }); return c.id || db.creators.length; },
       delete_creator: async () => true,
@@ -117,17 +139,18 @@
         const j = job(id); j.segments = restructure(j.segments, texts.map((x) => x.trim()).filter(Boolean));
         const alive = new Set(j.segments.map((s) => String(s.id)));
         for (const m of [...Object.values(j.translations), ...Object.values(j.tr_src)]) for (const k of Object.keys(m)) if (!alive.has(k)) delete m[k];
+        touch(j);
         return clone({ segments: j.segments, slots: slotsOf(j.segments), translations: j.translations, tr_src: j.tr_src, parts_done: j.parts_done });
       },
       apply_glossary: async () => 0,
-      set_part_done: async (id, k, v) => { job(id).parts_done[k] = v; return clone(job(id).parts_done); },
+      set_part_done: async (id, k, v) => { job(id).parts_done[k] = v; touch(job(id)); return clone(job(id).parts_done); },
       set_status: async (id, s) => { job(id).status = s; return true; },
       save_translations: async (id, lang, texts) => {
         const j = job(id); j.translations[lang] = { ...(j.translations[lang] || {}), ...texts };
         const src = (j.tr_src[lang] ||= {}); for (const k of Object.keys(texts)) { const s = j.segments.find((x) => x.id === +k); if (s) src[k] = s.text; }
         return true;
       },
-      remove_language: async (id, lang) => { delete job(id).translations[lang]; delete job(id).tr_src[lang]; return true; },
+      remove_language: async (id, lang) => { delete job(id).translations[lang]; delete job(id).tr_src[lang]; touch(job(id)); return true; },
       translate: async (id, lang, ids, force) => task(async (progress) => {
         const j = job(id), tr = (j.translations[lang] ||= {}), src = (j.tr_src[lang] ||= {});
         const pick = j.segments.filter((s) => ids ? ids.includes(s.id) : force || !(tr[s.id] || "").trim() || src[s.id] !== s.text);
