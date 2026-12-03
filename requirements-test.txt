@@ -1,0 +1,8 @@
+# Only what the tests need (no Whisper/CUDA): pip install -r requirements-test.txt
+pytest
+requests
+charset_normalizer
+numpy
+keyring
+python-docx
+pywebview

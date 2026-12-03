@@ -1,5 +1,5 @@
 # Publishes an in-app update when the repository owner pushes a version tag (v1.2.3) that is on main.
-# Pull requests, forks and other people's pushes never publish anything.
+# Pull requests, forks and other people's pushes never publish anything. The tests (tests.yml) must pass first.
 name: Release
 
 on:
@@ -10,7 +10,12 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    if: github.actor == github.repository_owner
+    uses: ./.github/workflows/tests.yml
+
   release:
+    needs: tests  # a version whose tests fail is never published
     if: github.actor == github.repository_owner
     runs-on: ubuntu-latest
     steps:
