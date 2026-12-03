@@ -1,0 +1,208 @@
+"""SQLite storage: creators (clients), jobs (one video in one language) and leads."""
+import json
+import sqlite3
+import threading
+from datetime import datetime
+
+from .config import DB_PATH
+
+_lock = threading.Lock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS creators (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    channel_url TEXT,
+    voice_id TEXT,
+    voice_name TEXT,
+    languages TEXT DEFAULT '[]',
+    glossary TEXT DEFAULT '',
+    style_notes TEXT DEFAULT '',
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    creator_id INTEGER,
+    title TEXT,
+    video_path TEXT,
+    status TEXT DEFAULT 'novo',
+    segments TEXT DEFAULT '[]',
+    dubs TEXT DEFAULT '{}',
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id TEXT UNIQUE,
+    title TEXT,
+    handle TEXT,
+    url TEXT,
+    subscribers INTEGER,
+    country TEXT,
+    category TEXT,
+    email TEXT,
+    reason TEXT,
+    score INTEGER,
+    status TEXT DEFAULT 'novo',
+    email_draft_subject TEXT,
+    email_draft_body TEXT,
+    found_on TEXT,
+    contacted_on TEXT,
+    notes TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS rejected_channels (
+    channel_id TEXT PRIMARY KEY,
+    reason TEXT,
+    checked_on TEXT
+);
+"""
+
+
+def connect():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+_conn = connect()
+_conn.executescript(SCHEMA)
+# migrations for databases created by older versions
+for table, col, ddl in [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_done", "TEXT DEFAULT '{}'"),
+                        ("creators", "cps", "TEXT DEFAULT '{}'"),
+                        ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''")]:
+    if col not in [r[1] for r in _conn.execute(f"PRAGMA table_info({table})")]:
+        _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+_conn.commit()
+
+JSON_COLS = {"segments": "[]", "dubs": "{}", "translations": "{}", "parts_done": "{}", "languages": "[]", "cps": "{}", "tr_src": "{}"}
+
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def q(sql, params=(), one=False):
+    with _lock:
+        cur = _conn.execute(sql, params)
+        rows = [dict(r) for r in cur.fetchall()]
+    return (rows[0] if rows else None) if one else rows
+
+
+def x(sql, params=()):
+    with _lock:
+        cur = _conn.execute(sql, params)
+        _conn.commit()
+        return cur.lastrowid
+
+
+# ---------- creators ----------
+def _decode(r):
+    if r:
+        for k, default in JSON_COLS.items():
+            if k in r:
+                r[k] = json.loads(r[k] or default)
+    return r
+
+
+def list_creators():
+    return [_decode(r) for r in q("SELECT * FROM creators ORDER BY name")]
+
+
+def get_creator(cid):
+    return _decode(q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
+
+
+def save_creator(data: dict):
+    vals = (data["name"], data.get("channel_url", ""), json.dumps(data.get("languages", [])),
+            data.get("glossary", ""), data.get("style_notes", ""), json.dumps(data.get("cps", {})))
+    if data.get("id"):
+        x("UPDATE creators SET name=?, channel_url=?, languages=?, glossary=?, style_notes=?, cps=? WHERE id=?",
+          (*vals, data["id"]))
+        return data["id"]
+    return x("""INSERT INTO creators (name, channel_url, languages, glossary, style_notes, cps, created_at)
+                VALUES (?,?,?,?,?,?,?)""", (*vals, now()))
+
+
+def set_creator_cps(cid, lang, cps):
+    c = get_creator(cid)
+    c["cps"][lang] = cps
+    x("UPDATE creators SET cps=? WHERE id=?", (json.dumps(c["cps"]), cid))
+
+
+def delete_creator(cid):
+    x("DELETE FROM creators WHERE id=?", (cid,))
+
+
+# ---------- jobs ----------
+def list_jobs():
+    rows = q("""SELECT j.id, j.title, j.status, j.updated_at, j.creator_id, j.video_path, j.translations,
+                       j.segments, c.name AS creator
+                FROM jobs j LEFT JOIN creators c ON c.id=j.creator_id ORDER BY j.updated_at DESC""")
+    out = []
+    for r in rows:
+        tr = json.loads(r.pop("translations") or "{}")
+        n = len(json.loads(r.pop("segments") or "[]"))
+        r["phrases"] = n
+        r["languages"] = {lang: sum(1 for v in t.values() if v.strip()) for lang, t in tr.items()}
+        out.append(r)
+    return out
+
+
+def get_job(jid):
+    return _decode(q("SELECT * FROM jobs WHERE id=?", (jid,), one=True))
+
+
+def create_job(creator_id, title, video_path, source_url=""):
+    return x("INSERT INTO jobs (creator_id, title, video_path, source_url, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+             (creator_id, title, video_path, source_url, now(), now()))
+
+
+def update_job(jid, **fields):
+    sets, vals = [], []
+    for k, v in fields.items():
+        if k in JSON_COLS:
+            v = json.dumps(v, ensure_ascii=False)
+        sets.append(f"{k}=?")
+        vals.append(v)
+    sets.append("updated_at=?")
+    vals.append(now())
+    vals.append(jid)
+    x(f"UPDATE jobs SET {', '.join(sets)} WHERE id=?", vals)
+
+
+def delete_job(jid):
+    x("DELETE FROM jobs WHERE id=?", (jid,))
+
+
+# ---------- leads ----------
+def list_leads(status=None):
+    if status:
+        return q("SELECT * FROM leads WHERE status=? ORDER BY found_on DESC, score DESC", (status,))
+    return q("SELECT * FROM leads ORDER BY found_on DESC, score DESC")
+
+
+def known_channel(channel_id):
+    return bool(q("SELECT 1 FROM leads WHERE channel_id=? UNION SELECT 1 FROM rejected_channels WHERE channel_id=?",
+                  (channel_id, channel_id), one=True))
+
+
+def add_lead(d: dict):
+    return x("""INSERT OR IGNORE INTO leads (channel_id, title, handle, url, subscribers, country, category, email,
+                reason, score, email_draft_subject, email_draft_body, found_on)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+             (d["channel_id"], d["title"], d.get("handle", ""), d["url"], d.get("subscribers", 0), d.get("country", ""),
+              d.get("category", ""), d.get("email", ""), d.get("reason", ""), d.get("score", 0),
+              d.get("email_draft_subject", ""), d.get("email_draft_body", ""), now()[:10]))
+
+
+def reject_channel(channel_id, reason):
+    x("INSERT OR REPLACE INTO rejected_channels VALUES (?,?,?)", (channel_id, reason, now()))
+
+
+def update_lead(lid, **fields):
+    sets = ", ".join(f"{k}=?" for k in fields)
+    x(f"UPDATE leads SET {sets} WHERE id=?", (*fields.values(), lid))
+
+
+def leads_found_today():
+    return q("SELECT COUNT(*) AS n FROM leads WHERE found_on=?", (now()[:10],), one=True)["n"]

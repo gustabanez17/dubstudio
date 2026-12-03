@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>DubStudio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">Dub<span>Studio</span></div>
+  <nav>
+    <button data-view="videos" class="active">🎬 Vídeos</button>
+    <button data-view="creators">🎙️ Criadores</button>
+    <button data-view="leads">📨 Leads</button>
+    <button data-view="settings">⚙️ Configurações</button>
+  </nav>
+  <div id="taskbox" class="taskbox hidden"><div class="spinner"></div><div id="taskmsg"></div></div>
+</aside>
+<main id="main"></main>
+<div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

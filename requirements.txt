@@ -1,0 +1,11 @@
+requests
+charset_normalizer
+yt-dlp
+pywebview
+faster-whisper
+python-docx
+keyring
+numpy
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+pyinstaller

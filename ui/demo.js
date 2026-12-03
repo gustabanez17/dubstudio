@@ -1,0 +1,141 @@
+// Demo mode: when the page is opened in a normal browser (no pywebview), install an in-memory
+// fake backend with sample data so the UI can be previewed. The desktop app never uses this.
+// Translation here is Google Tradutor (literal); in the app it is adapted by the configured engine.
+(function () {
+  setTimeout(() => {
+    if (window.pywebview) return;
+    const texts = [
+      "Televisão, agora tem esse pequeno trailer mostrando basicamente o que saiu nessa nova atualização. Olha lá, algumas pessoas se divertindo dentro do novo Clube Brookhaven.",
+      "Bom, agora tá na hora de vermos a nova atualização do Clube Brookhaven, e galera, vocês já deixaram o like e se inscreveram aqui no canal?",
+      "Tá esperando o quê? Deixa o like e se inscreve! Ali atrás tem um globo, algumas estrelas, isso aqui é novo né.",
+      "Não sei se vocês lembram, ali na frente ficava escrito só Clube Brookhaven, era bem simples e sem graça.",
+      "E é por isso galera que eu chamei os inscritos daqui do canal, todo mundo veio pra festa comigo!",
+      "Olha só uma placa aqui falando oi pessoal, que legal! Mano do céu, olha o tanto de gente, tem até um sapo.",
+      "Bora entrar aqui dentro pra ver como ficou a pista de dança, porque tá insano demais.",
+      "Caraca véi, as luzes mudam de cor quando a gente pula, isso aqui ficou muito top.",
+      "E aí, o que vocês acharam dessa atualização? Comenta aqui embaixo que eu leio todos os comentários.",
+      "Então é isso galera, um beijo pra quem é de beijo, um abraço pra quem é de abraço, e até o próximo vídeo!",
+    ];
+    let t = 0;
+    const segments = texts.map((text, i) => {
+      const dur = +(text.length / 15).toFixed(2), s = { id: i + 1, start: +t.toFixed(2), end: +(t + dur).toFixed(2), text };
+      t += dur + 0.4 + (i % 3) * 0.3;
+      return s;
+    });
+    const slotsOf = (segs) => Object.fromEntries(segs.map((s, i) => {
+      if (s.start == null) { const ideal = Math.max(0.5, s.text.length / 14); return [s.id, { ideal: +ideal.toFixed(2), max: +(ideal * 1.15).toFixed(2), estimated: true }]; }
+      const nxt = segs[i + 1] && segs[i + 1].start != null ? segs[i + 1].start : s.end + 1.5, ideal = Math.max(0.3, s.end - s.start);
+      return [s.id, { ideal: +ideal.toFixed(2), max: +Math.max(ideal, nxt - s.start - 0.1).toFixed(2) }];
+    }));
+    const adapted = {
+      1: "TV time! Here's a quick trailer showing basically everything that dropped in this update. Look, people are already having a blast inside the brand new Brookhaven Club.",
+      2: "Alright, time to check out the new Brookhaven Club update, and guys, did you already smash that like button and subscribe to the channel?",
+      3: "What are you waiting for? Hit like and subscribe right now! There's a globe back there, some stars, this is totally new, right?",
+    };
+    const db = {
+      settings: { leads_per_day: 10, part_size: 12, portfolio_files: [], gmail_address: "", sender_name: "", whisper_model: "large-v3", whisper_device: "auto",
+        translate_engine: "auto", gemini_model: "gemini-2.5-flash", ollama_model: "qwen2.5:7b", auto_translate: true,
+        leads_min_subscribers: 50000, leads_query_terms: ["roblox", "minecraft"], leads_exclude_words: ["react", "cortes"],
+        email_template_subject: "Dublagem do seu canal para outros idiomas", email_template_body: "Olá, {canal}!\n\n...", last_leads_run: "2099-01-01" },
+      creators: [{ id: 1, name: "Criador Exemplo (demo)", channel_url: "https://www.youtube.com/@exemplo", languages: ["en", "es"], cps: {},
+        glossary: "Clube Brookies => Clube Brookhaven\nMinicraft => Minecraft\nBrookhaven = mapa do Roblox, não traduzir\nmano do céu = bordão de surpresa, adaptar", style_notes: "Animado, público jovem" }],
+      jobs: [{ id: 1, title: "NOVA ATUALIZAÇÃO DE FESTA no BROOKHAVEN (demo)", creator_id: 1, status: "em revisão", video_path: "demo.mp4", source_url: "",
+        segments, parts_done: { "en:1": true }, translations: { en: { ...adapted }, es: {} },
+        tr_src: { en: Object.fromEntries(Object.keys(adapted).map((k) => [k, texts[k - 1]])) }, updated_at: "2026-12-03T10:00:00" }],
+      leads: [{ id: 1, title: "Canal Exemplo Gamer", url: "https://www.youtube.com/@exemplo", subscribers: 1250000, category: "gaming", score: 85,
+        reason: "gaming, 8/10 vídeos recentes de jogos, só áudio em português", email: "contato@exemplo.com", found_on: "2026-12-02", status: "novo",
+        email_draft_subject: "Dublagem do seu canal para outros idiomas", email_draft_body: "Olá, Canal Exemplo Gamer!\n\n..." }],
+    };
+    const job = (id) => db.jobs.find((j) => j.id === id);
+    const clone = (x) => JSON.parse(JSON.stringify(x));
+    const copy = async (text) => { try { await navigator.clipboard.writeText(text); } catch (e) { console.log(text); } };
+    let taskN = 0;
+    const task = (work) => { const id = "demo" + ++taskN; setTimeout(async () => {
+      try { window.onTask(id, "done", await work((m) => window.onTask(id, "progress", m))); } catch (e) { window.onTask(id, "error", e.message || String(e)); }
+    }, 60); return id; };
+    const gtx = async (text, lang) => {
+      try {
+        const r = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=pt&tl=${lang}&dt=t&q=${encodeURIComponent(text)}`);
+        return (await r.json())[0].map((p) => p[0]).join("").trim();
+      } catch (e) { return `[${lang}] ${text}`; }
+    };
+    const restructure = (old, texts) => {
+      let next = Math.max(0, ...old.map((s) => s.id)) + 1, p = 0;
+      const out = texts.map((text) => {
+        if (p < old.length && old[p].text === text) return { ...old[p++] };
+        if (p + 1 < old.length && old[p + 1].text === text) { p++; return { ...old[p++] }; }
+        if (p < old.length && texts.indexOf(old[p].text) === -1) { const o = old[p++]; return { ...o, text }; }
+        const prev = old[p - 1]; const st = prev ? prev.end : 0;
+        return { id: next++, start: prev && prev.start != null ? st : null, end: prev && prev.start != null ? +(st + text.length / 14).toFixed(2) : null, text };
+      });
+      return out;
+    };
+    window.pywebview = { api: {
+      get_settings: async () => ({ settings: db.settings, secrets: { youtube_api_key: false, gmail_app_password: false, gemini_api_key: false },
+        languages: { en: "Inglês", es: "Espanhol", fr: "Francês", de: "Alemão", it: "Italiano", ja: "Japonês" },
+        default_cps: { en: 15, es: 15.5, fr: 15, de: 14.5, it: 15, ja: 7.5 }, engine: "Google Tradutor (literal) — demo", data_dir: "(demo)", version: "demo" }),
+      save_settings: async (s) => { Object.assign(db.settings, s); return window.pywebview.api.get_settings(); },
+      check_update: async () => ({ current: "demo", latest: "demo", available: false }),
+      test_translation: async () => ({ engine: "Google Tradutor (literal)", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
+      list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator: "Criador Exemplo (demo)", status: j.status, phrases: j.segments.length, updated_at: j.updated_at,
+        languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) })),
+      list_creators: async () => clone(db.creators),
+      save_creator: async (c) => { if (c.id) Object.assign(db.creators.find((x) => x.id === c.id), c); else db.creators.push({ ...c, id: db.creators.length + 1, cps: {} }); return c.id || db.creators.length; },
+      delete_creator: async () => true,
+      set_cps: async (cid, lang, v) => { db.creators.find((c) => c.id === cid).cps[lang] = v; return true; },
+      get_job: async (id) => ({ ...clone(job(id)), slots: slotsOf(job(id).segments), engine: "Google Tradutor (literal) — demo" }),
+      create_job: async (cid, title, src, script, langs) => {
+        const paras = (script || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+        if (!paras.length) { alert("Demo: aqui não dá para baixar/transcrever vídeo. Cole um roteiro para testar a tradução."); throw new Error("Demo: cole um roteiro."); }
+        const id = db.jobs.length + 1;
+        db.jobs.push({ id, title: title || "Roteiro (demo)", creator_id: cid, status: "em revisão", video_path: "", source_url: "",
+          segments: paras.map((text, i) => ({ id: i + 1, start: null, end: null, text })), parts_done: {},
+          translations: Object.fromEntries(langs.map((l) => [l, {}])), tr_src: {}, updated_at: new Date().toISOString().slice(0, 19) });
+        return id;
+      },
+      process_job: async (id) => task(async () => ({ paragraphs: job(id).segments.length, glossary_fixes: 0, warning: "" })),
+      attach_source: async () => { throw new Error("Demo: adicionar vídeo só no app instalado."); },
+      read_script_file: async () => "",
+      delete_job: async (id) => { db.jobs = db.jobs.filter((j) => j.id !== id); return true; },
+      save_script: async (id, texts) => {
+        const j = job(id); j.segments = restructure(j.segments, texts.map((x) => x.trim()).filter(Boolean));
+        const alive = new Set(j.segments.map((s) => String(s.id)));
+        for (const m of [...Object.values(j.translations), ...Object.values(j.tr_src)]) for (const k of Object.keys(m)) if (!alive.has(k)) delete m[k];
+        return clone({ segments: j.segments, slots: slotsOf(j.segments), translations: j.translations, tr_src: j.tr_src, parts_done: j.parts_done });
+      },
+      apply_glossary: async () => 0,
+      set_part_done: async (id, k, v) => { job(id).parts_done[k] = v; return clone(job(id).parts_done); },
+      set_status: async (id, s) => { job(id).status = s; return true; },
+      save_translations: async (id, lang, texts) => {
+        const j = job(id); j.translations[lang] = { ...(j.translations[lang] || {}), ...texts };
+        const src = (j.tr_src[lang] ||= {}); for (const k of Object.keys(texts)) { const s = j.segments.find((x) => x.id === +k); if (s) src[k] = s.text; }
+        return true;
+      },
+      remove_language: async (id, lang) => { delete job(id).translations[lang]; delete job(id).tr_src[lang]; return true; },
+      translate: async (id, lang, ids, force) => task(async (progress) => {
+        const j = job(id), tr = (j.translations[lang] ||= {}), src = (j.tr_src[lang] ||= {});
+        const pick = j.segments.filter((s) => ids ? ids.includes(s.id) : force || !(tr[s.id] || "").trim() || src[s.id] !== s.text);
+        let n = 0;
+        for (const s of pick) {
+          progress(`Traduzindo ${++n}/${pick.length}…`);
+          const used = s.text, out = await gtx(used, lang);
+          if (!j.translations[lang]) break;
+          tr[s.id] = out; src[s.id] = used;
+          window.onEvent("translated", id, lang, { [s.id]: out }, { [s.id]: used });
+        }
+        return { count: pick.length };
+      }),
+      copy_text: async (t) => { await copy(t); return true; },
+      clip_audio: async () => { throw new Error("Demo: o áudio original toca só no app instalado."); },
+      export: async () => { throw new Error("Demo: os arquivos são gerados só no app instalado."); },
+      open_path: async () => true, open_url: async (u) => { window.open(u); return true; },
+      pick_files: async () => [],
+      list_leads: async () => clone(db.leads),
+      find_leads: async () => { throw new Error("Demo: a busca de leads precisa da chave do YouTube no app instalado."); },
+      update_lead: async (id, f) => { Object.assign(db.leads.find((l) => l.id === id), f); return true; },
+      send_lead_email: async () => { throw new Error("Demo: o envio pelo Gmail funciona só no app instalado."); },
+    } };
+    document.title = "DubStudio (demo)";
+    window.dispatchEvent(new Event("pywebviewready"));
+  }, 800);
+})();
