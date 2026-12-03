@@ -1,4 +1,4 @@
-"""DubStudio — desktop app entry point.
+"""Dubstudio — desktop app entry point (built as dubstudio.exe).
 
 This file is frozen into the .exe and never updated. On start it loads the newest installed update
 (%APPDATA%\\DubStudio\\updates, see app/updater.py) if it is compatible, otherwise the code bundled in the .exe.
@@ -53,7 +53,7 @@ def load_app():
 def main():
     Api, ui = load_app()
     api = Api()
-    window = webview.create_window("DubStudio", str(ui / "index.html"), js_api=api,
+    window = webview.create_window("Dubstudio", str(ui / "index.html"), js_api=api,
                                    width=1360, height=860, min_size=(1100, 700))
     api._window = window
     webview.start(debug="--debug" in sys.argv)

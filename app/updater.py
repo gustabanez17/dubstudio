@@ -1,7 +1,7 @@
 """In-app updates from GitHub Releases.
 
 Each release publishes a small `dubstudio-update.zip` (the app/ and ui/ folders + manifest.json) and its
-SHA-256. Installing it unpacks to %APPDATA%\\DubStudio\\updates\\<version>\\ and main.py loads that code on
+SHA-256. Installing it unpacks to %APPDATA%\\DubStudio\\updates\\<version>\\ and dubstudio.py loads that code on
 the next start, so a new .exe is only needed when the runtime (libraries) changes.
 """
 import hashlib

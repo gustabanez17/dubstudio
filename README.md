@@ -39,7 +39,7 @@ As chaves ficam no Gerenciador de Credenciais do Windows. Os projetos e exporta�
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
-.\.venv\Scripts\python main.py --debug
+.\.venv\Scripts\python dubstudio.py --debug
 ```
 
 Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
@@ -50,7 +50,7 @@ Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
 .\build.ps1
 ```
 
-Gera `dist\DubStudio\`; copie a pasta inteira para o PC dela. **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
+Gera `dist\dubstudio\` (com o `dubstudio.exe`); copie a pasta inteira para o PC dela. **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
 
 ## Login (Google, Discord ou e-mail)
 
@@ -69,7 +69,7 @@ Enquanto `auth_config.py` estiver vazio, o app abre sem login (todos no PC veem 
 
 ## Atualizações
 
-O app verifica sozinho se há versão nova (Configurações → **Atualizações**: *Verificar*, *Baixar e instalar*, *Reiniciar agora*). A atualização é pequena (só o código do app e das telas) e fica em `%APPDATA%\DubStudio\updates`. O instalador grande só precisa ser gerado de novo quando as bibliotecas mudam (`MIN_RUNTIME` em `app/version.py` e `RUNTIME` em `main.py`).
+O app verifica sozinho se há versão nova (Configurações → **Atualizações**: *Verificar*, *Baixar e instalar*, *Reiniciar agora*). A atualização é pequena (só o código do app e das telas) e fica em `%APPDATA%\DubStudio\updates`. O instalador grande só precisa ser gerado de novo quando as bibliotecas mudam (`MIN_RUNTIME` em `app/version.py` e `RUNTIME` em `dubstudio.py`).
 
 ### Publicar uma versão (só o dono do repositório)
 
