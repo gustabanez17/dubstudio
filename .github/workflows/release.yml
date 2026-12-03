@@ -35,5 +35,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # what changed, as typed in release.ps1 1.2.3 "o que mudou" (shown in the app update pop-up)
+          NOTES="$(git log -1 --format=%s | sed -E 's/^Vers[^ ]* [0-9.]+:? *//')"
+          [ -n "$NOTES" ] || NOTES="Correções e melhorias."
           gh release create "$GITHUB_REF_NAME" dist/dubstudio-update.zip dist/dubstudio-update.zip.sha256 \
-            --title "DubStudio $GITHUB_REF_NAME" --generate-notes
+            --title "Dubstudio $GITHUB_REF_NAME" --notes "$NOTES"

@@ -81,7 +81,15 @@
       login_email_code: async (email) => { const u = { id: "demo", name: email.split("@")[0], email, avatar: "", provider: "E-mail" }; sessionStorage.setItem("demoUser", JSON.stringify(u)); return u; },
       login_cancel: async () => true,
       logout: async () => { sessionStorage.removeItem("demoUser"); return { configured: true, user: null }; },
-      check_update: async () => ({ current: "demo", latest: "demo", available: false }),
+      // open the preview with ?update to see the update pop-up
+      check_update: async () => (location.search.includes("update")
+        ? { current: "1.0.1", latest: "1.0.2", available: true, notes: "Correções na tradução e pop-up de atualização." }
+        : { current: "demo", latest: "demo", available: false }),
+      install_update: async () => task(async (progress) => {
+        for (let p = 0; p <= 100; p += 10) { progress(`Baixando a versão v1.0.2… ${p}%`); await new Promise((r) => setTimeout(r, 180)); }
+        progress("Instalando…"); await new Promise((r) => setTimeout(r, 400)); return { version: "1.0.2" };
+      }),
+      restart: async () => { location.reload(); return true; },
       test_translation: async () => ({ engine: "Google Tradutor (literal)", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
       list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator: "Youtuber Exemplo (demo)", status: j.status, phrases: j.segments.length, updated_at: j.updated_at,
         languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) })),

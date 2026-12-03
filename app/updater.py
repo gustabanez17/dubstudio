@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import zipfile
+from pathlib import Path
 
 import requests
 
@@ -38,6 +39,21 @@ def _latest():
     return r.json()
 
 
+def _download(url, on_pct):
+    """Download with a percentage for the update pop-up."""
+    with requests.get(url, headers=HEADERS, timeout=60, stream=True) as r:
+        r.raise_for_status()
+        total = int(r.headers.get("Content-Length") or 0)
+        buf, last = bytearray(), -1
+        for chunk in r.iter_content(64 * 1024):
+            buf += chunk
+            pct = int(len(buf) * 100 / total) if total else 0
+            if pct != last:
+                on_pct(pct)
+                last = pct
+        return bytes(buf)
+
+
 def check():
     rel = _latest()
     info = {"current": VERSION, "latest": VERSION, "available": False, "notes": "", "url": f"https://github.com/{REPO}/releases"}
@@ -57,8 +73,8 @@ def install(progress=lambda m: None):
     assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
     if ASSET not in assets or ASSET + ".sha256" not in assets:
         raise RuntimeError("A versão publicada não tem o pacote de atualização.")
-    progress(f"Baixando a versão {rel['tag_name']}…")
-    data = requests.get(assets[ASSET], headers=HEADERS, timeout=120).content
+    progress(f"Baixando a versão {rel['tag_name']}… 0%")
+    data = _download(assets[ASSET], lambda pct: progress(f"Baixando a versão {rel['tag_name']}… {pct}%"))
     expected = requests.get(assets[ASSET + ".sha256"], headers=HEADERS, timeout=30).text.split()[0].lower()
     if hashlib.sha256(data).hexdigest() != expected:
         raise RuntimeError("O arquivo baixado está corrompido (SHA-256 diferente). Tente de novo.")
@@ -90,8 +106,9 @@ def install(progress=lambda m: None):
     tmp.rename(final)
     (UPD_DIR / "current.json").write_text(json.dumps({"version": version, "min_runtime": manifest.get("min_runtime", 1)}),
                                           encoding="utf-8")
-    # keep only the active update
+    # keep only the new update (and the one running now: it may still import modules until the restart)
+    running = Path(__file__).resolve().parent.parent
     for d in UPD_DIR.iterdir():
-        if d.is_dir() and d.name != version:
+        if d.is_dir() and d.name != version and d.resolve() != running:
             shutil.rmtree(d, ignore_errors=True)
     return {"version": version}

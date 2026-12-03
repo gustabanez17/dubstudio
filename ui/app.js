@@ -12,7 +12,7 @@ const tasks = {};
 window.onTask = (id, kind, payload) => {
   const t = tasks[id];
   if (!t) return;
-  if (kind === "progress") { $("#taskmsg").textContent = payload; return; }
+  if (kind === "progress") { if (t.progress) t.progress(payload); else $("#taskmsg").textContent = payload; return; }
   delete tasks[id];
   if (!Object.keys(tasks).length) $("#taskbox").classList.add("hidden");
   if (kind === "error") { toast(payload, true); t.reject(payload); } else t.resolve(payload);
@@ -667,7 +667,10 @@ async function viewSettings() {
 }
 
 // ---------- updates ----------
-let UPDATE = null;
+// The app checks GitHub on start and every 30 min. A new version opens a pop-up: "Atualizar agora" downloads the
+// small update package, installs it and restarts the app by itself (waiting for any video still processing).
+let UPDATE = null, UPD_LATER = null, UPD_BUSY = false;
+const UPDATE_EVERY = 30 * 60 * 1000;
 async function checkUpdate(manual) {
   const out = $("#upd-out");
   if (out && manual) out.innerHTML = `<span class="spin"></span> verificando…`;
@@ -676,20 +679,53 @@ async function checkUpdate(manual) {
   const badge = $('[data-view="settings"]');
   if (badge) badge.classList.toggle("has-update", !!UPDATE.available);
   if (out) { if (UPDATE.available) showUpdate(UPDATE); else if (manual) out.innerHTML = `✅ Você já está na versão mais nova (${esc(UPDATE.current)}).`; }
-  if (!manual && UPDATE.available) toast(`Nova versão ${UPDATE.latest} disponível: Configurações → Atualizações.`);
+  if (UPDATE.available && (manual || UPD_LATER !== UPDATE.latest)) updatePopup(UPDATE);
 }
 function showUpdate(u) {
   const out = $("#upd-out"); if (!out) return;
-  out.innerHTML = `<b>Nova versão ${esc(u.latest)} disponível.</b>
-    ${u.notes ? `<pre style="white-space:pre-wrap;max-height:140px;overflow:auto;background:var(--bg);padding:8px;border-radius:8px">${esc(u.notes)}</pre>` : ""}
-    <button class="btn primary small" id="upd-install">Baixar e instalar</button>`;
-  $("#upd-install").onclick = () => {
-    $("#upd-install").disabled = true;
-    runTask(call("install_update"), "Baixando atualização…").then((r) => {
-      out.innerHTML = `✅ Versão ${esc(r.version)} instalada. <button class="btn primary small" id="upd-restart">Reiniciar agora</button>`;
-      $("#upd-restart").onclick = () => call("restart");
-    }).catch(() => { const b = $("#upd-install"); if (b) b.disabled = false; });
-  };
+  out.innerHTML = `<b>Nova versão ${esc(u.latest)} disponível.</b> <button class="btn primary small" id="upd-install">Atualizar agora</button>`;
+  $("#upd-install").onclick = () => updatePopup(u, true);
+}
+function updatePopup(u, startNow = false) {
+  if (UPD_BUSY) return;
+  $("#upd-pop")?.remove();
+  const el = document.createElement("div");
+  el.id = "upd-pop"; el.className = "modal upd-pop";
+  el.innerHTML = `<div class="modal-card upd-card">
+    <div class="upd-head"><img src="img/icon.png" alt=""><div><h3>Nova versão disponível</h3>
+      <div class="muted">Versão ${esc(u.current)} → <b>${esc(u.latest)}</b></div></div></div>
+    ${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ""}
+    <div class="upd-progress hidden"><div class="upd-bar"><i></i></div><div class="upd-msg muted"></div></div>
+    <div class="upd-actions"><button class="btn" id="upd-later">Depois</button><button class="btn primary" id="upd-now">Atualizar agora</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  $("#upd-later", el).onclick = () => { UPD_LATER = u.latest; el.remove(); };
+  $("#upd-now", el).onclick = () => installUpdate(el);
+  if (startNow) installUpdate(el);
+}
+async function installUpdate(el) {
+  UPD_BUSY = true;
+  const msg = $(".upd-msg", el), bar = $(".upd-bar i", el), acts = $(".upd-actions", el);
+  $(".upd-progress", el).classList.remove("hidden"); acts.classList.add("hidden");
+  const say = (m) => { msg.textContent = m; const pct = /(\d+)%/.exec(m); if (pct) bar.style.width = pct[1] + "%"; };
+  say("Preparando…"); bar.style.width = "2%";
+  try {
+    const id = await api.install_update();
+    await new Promise((resolve, reject) => { tasks[id] = { resolve, reject, progress: say }; });
+  } catch (e) {
+    UPD_BUSY = false;
+    say("❌ " + (e.message || e)); bar.style.width = "0";
+    acts.innerHTML = `<button class="btn" id="upd-close">Fechar</button><button class="btn primary" id="upd-retry">Tentar de novo</button>`;
+    acts.classList.remove("hidden");
+    $("#upd-close", el).onclick = () => el.remove();
+    $("#upd-retry", el).onclick = () => installUpdate(el);
+    return;
+  }
+  bar.style.width = "100%";
+  const restart = () => { say("Pronto! Reiniciando o Dubstudio…"); setTimeout(() => call("restart"), 1200); };
+  if (!Object.keys(RUNNING).length) return restart();
+  say("Atualização instalada. O app reinicia sozinho quando o vídeo em processamento terminar.");
+  const wait = setInterval(() => { if (!Object.keys(RUNNING).length) { clearInterval(wait); restart(); } }, 2000);
 }
 
 // ---------- boot ----------
@@ -776,7 +812,7 @@ async function startApp() {
   LANGS = r.languages; DEFAULT_CPS = r.default_cps; SETTINGS = r.settings;
   paintMe();
   go("videos");
-  if (api.check_update) setTimeout(() => checkUpdate(false), 3000);
+  if (api.check_update) { setTimeout(() => checkUpdate(false), 3000); setInterval(() => checkUpdate(false), UPDATE_EVERY); }
   // Daily leads: the first time the app opens each day, search in the background (needs the free YouTube key).
   const today = new Date().toISOString().slice(0, 10);
   if (r.secrets.youtube_api_key && SETTINGS.last_leads_run !== today) {
