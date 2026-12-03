@@ -54,6 +54,15 @@ python -m venv .venv
 
 Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
 
+### Testes
+
+```powershell
+.\.venv\Scripts\pip install -r requirements-test.txt
+.\.venv\Scripts\python -m pytest -q
+```
+
+Os testes ficam em `tests/` e não precisam de internet, chaves nem placa de vídeo: cobrem o encaixe do roteiro no tempo, a adaptação (com a IA simulada), as exportações (SRT, Word, Premiere), o banco de dados, os filtros de leads e o atualizador (inclusive pacotes corrompidos ou maliciosos). O GitHub Actions (`.github/workflows/tests.yml`) roda os testes no Windows a cada push e pull request, e o `release.ps1` e o `release.yml` só publicam uma versão se eles passarem.
+
 ## Gerar o executável
 
 ```powershell
