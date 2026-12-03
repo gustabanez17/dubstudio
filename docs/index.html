@@ -3,8 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dubstudio: roteiros e traduções para dublagem de vídeos</title>
+<title>Baixar o Dubstudio: roteiros e traduções para dublagem de vídeos</title>
 <meta name="description" content="App gratuito para Windows que transcreve vídeos do YouTube e adapta o roteiro para dublagem em outros idiomas, encaixando no tempo da fala.">
+<meta property="og:title" content="Dubstudio: baixar para Windows">
+<meta property="og:description" content="Transcreve vídeos do YouTube e adapta o roteiro para dublagem em outros idiomas, no tempo certo. Gratuito.">
+<meta property="og:image" content="https://gustabanez17.github.io/dubstudio/img/editor.jpg">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +17,8 @@
     <img class="mark" src="icon.png" alt="">
     <img class="word" src="wordmark.png" alt="Dubstudio">
     <nav>
-      <a href="https://github.com/gustabanez17/dubstudio">GitHub</a>
+      <a href="#instalar">Como instalar</a>
+      <a href="#duvidas">Dúvidas</a>
       <a href="privacidade.html">Privacidade</a>
     </nav>
   </header>
@@ -22,19 +26,79 @@
   <section class="hero">
     <h1>Roteiros de dublagem no tempo certo, em qualquer idioma</h1>
     <p>O Dubstudio transcreve vídeos de YouTubers brasileiros e adapta o texto para outros idiomas, com gírias naturais e cada fala do tamanho do original. Gratuito e de código aberto.</p>
-    <a class="btn" href="https://github.com/gustabanez17/dubstudio/releases/latest/download/Dubstudio-Setup.exe">Baixar para Windows</a>
-    <div class="small">Windows 10 ou 11 (64 bits) · ~1 GB · atualiza sozinho</div>
+    <a class="btn big" id="dl" href="https://github.com/gustabanez17/dubstudio/releases/latest/download/Dubstudio-Setup.exe">⬇ Baixar para Windows</a>
+    <div class="small" id="dl-info">Windows 10 ou 11 (64 bits) · cerca de 1,1 GB · atualiza sozinho</div>
+    <div class="small"><a href="https://github.com/gustabanez17/dubstudio/releases">Todas as versões e novidades</a></div>
+  </section>
+
+  <figure class="shot"><img src="img/videos.jpg" alt="Tela Vídeos do Dubstudio, com a lista de vídeos, status e filtros" width="1600" height="900"></figure>
+
+  <section id="instalar">
+    <h2>Como instalar</h2>
+    <ol class="steps">
+      <li><b>Baixe o instalador</b><span>Clique em <i>Baixar para Windows</i>. O arquivo <code>Dubstudio-Setup.exe</code> é grande porque já traz a transcrição. Em internet comum leva alguns minutos.</span></li>
+      <li><b>Abra o arquivo</b><span>Se aparecer a tela azul <i>“O Windows protegeu o computador”</i>, clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>. O aviso aparece porque o instalador não tem uma assinatura paga, não porque tenha algo de errado.</span></li>
+      <li><b>Siga o instalador</b><span>Não precisa ser administrador. Ao abrir o app, entre com Google, Discord ou e-mail. Quando houver versão nova, o próprio Dubstudio avisa e se atualiza.</span></li>
+    </ol>
+  </section>
+
+  <section class="feature">
+    <div><h2>Tradução adaptada, lado a lado</h2>
+      <p>Português à esquerda, o idioma à direita, uma aba por idioma. Cada parágrafo é adaptado para durar o mesmo tempo da fala original, com gírias que soam naturais no outro idioma.</p>
+      <ul><li>Barra de tempo verde, amarela ou vermelha em cada parágrafo</li><li>▶ para ouvir o trecho original</li><li>Marque o que já está pronto e com voz gerada</li></ul></div>
+    <img src="img/editor.jpg" alt="Editor com o português à esquerda e o inglês adaptado à direita" loading="lazy" width="1600" height="900">
+  </section>
+
+  <section class="feature rev">
+    <div><h2>Leads: novos clientes todo dia</h2>
+      <p>O app procura canais brasileiros que ainda não têm áudio em outros idiomas, descarta react e cortes, dá uma nota para cada um e já deixa o e-mail pronto para enviar pelo seu Gmail, com o portfólio anexado.</p>
+      <ul><li>Usa a YouTube Data API, que é gratuita</li><li>Avisa quando o canal tem e-mail comercial escondido</li><li>Configuração em 3 passos, com botão para testar a chave</li></ul></div>
+    <img src="img/leads.jpg" alt="Tela Leads com canais encontrados, nota e botão Enviar e-mail" loading="lazy" width="1600" height="900">
+  </section>
+
+  <section class="feature">
+    <div><h2>Tema claro ou escuro</h2>
+      <p>Troque a aparência com um clique no menu. A janela é leve e abre rápido.</p></div>
+    <img src="img/tema-claro.jpg" alt="Editor do Dubstudio no tema claro" loading="lazy" width="1600" height="900">
   </section>
 
   <div class="grid">
     <div class="card"><h3>Transcrição no seu PC</h3><p>Cole o link do YouTube ou escolha o arquivo. A fala é transcrita no próprio computador, sem enviar o vídeo para lugar nenhum.</p></div>
-    <div class="card"><h3>Tradução adaptada</h3><p>Português à esquerda, o idioma à direita. Cada parágrafo é adaptado para durar o mesmo tempo da fala original.</p></div>
+    <div class="card"><h3>Glossário por youtuber</h3><p>Nomes, termos e o estilo de cada criador ficam salvos e são usados em todas as traduções dele.</p></div>
     <div class="card"><h3>Pronto para o Premiere</h3><p>Exporte marcadores, legendas SRT, Word ou texto e encaixe a voz de cada parágrafo no lugar certo.</p></div>
   </div>
+
+  <section id="duvidas">
+    <h2>Dúvidas</h2>
+    <details><summary>O que preciso no computador?</summary><p>Windows 10 ou 11, 64 bits. Com placa de vídeo NVIDIA a transcrição é bem mais rápida. Sem ela, funciona pelo processador, só que mais devagar.</p></details>
+    <details><summary>É pago?</summary><p>Não. O Dubstudio é gratuito e de código aberto. Para a tradução, o Gemini tem chave grátis. Também dá para usar o Claude (pago por uso), o Ollama no próprio PC ou o Google Tradutor, sem chave.</p></details>
+    <details><summary>Preciso instalar o Git ou criar conta no GitHub?</summary><p>Não. O botão de download baixa o instalador direto, como qualquer outro programa.</p></details>
+    <details><summary>Como atualizo?</summary><p>Não precisa fazer nada: o app avisa quando sai uma versão nova e se atualiza sozinho. Este link também sempre baixa a versão mais recente.</p></details>
+    <details><summary>Onde ficam meus vídeos e configurações?</summary><p>No seu computador, na pasta <code>%APPDATA%\DubStudio</code>. Veja a <a href="privacidade.html">Política de Privacidade</a>.</p></details>
+    <details><summary>Como desinstalo?</summary><p>Configurações do Windows → Aplicativos → Dubstudio → Desinstalar.</p></details>
+  </section>
+
+  <section class="hero again">
+    <a class="btn big" href="https://github.com/gustabanez17/dubstudio/releases/latest/download/Dubstudio-Setup.exe">⬇ Baixar para Windows</a>
+  </section>
 
   <footer>
     Dubstudio é um projeto de código aberto (licença MIT) · <a href="https://github.com/gustabanez17/dubstudio">código no GitHub</a> · <a href="privacidade.html">Política de Privacidade</a>
   </footer>
 </div>
+<script>
+// Version, date and size of the latest installer, straight from GitHub; the static text stays if this fails.
+fetch("https://api.github.com/repos/gustabanez17/dubstudio/releases/latest")
+  .then((r) => (r.ok ? r.json() : Promise.reject()))
+  .then((rel) => {
+    const exe = (rel.assets || []).find((a) => a.name === "Dubstudio-Setup.exe");
+    if (!exe) return;
+    const gb = (exe.size / 1e9).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+    const day = new Date(rel.published_at).toLocaleDateString("pt-BR");
+    document.getElementById("dl-info").textContent =
+      `Versão ${rel.tag_name.replace(/^v/, "")} · ${day} · ${gb} GB · Windows 10 ou 11 (64 bits) · atualiza sozinho`;
+  })
+  .catch(() => {});
+</script>
 </body>
 </html>

@@ -8,7 +8,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.6 "Segoe UI", system-ui, sans-serif; background: radial-gradient(90% 50% at 50% 0%, #2a1a5e66, transparent 70%), var(--bg); color: var(--ink); }
 a { color: var(--accent-2); }
-.wrap { max-width: 860px; margin: 0 auto; padding: 32px 22px 60px; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 32px 22px 60px; }
 header { display: flex; align-items: center; gap: 10px; }
 header img.mark { height: 42px; filter: drop-shadow(0 4px 14px #7c4dff66); }
 header img.word { height: 26px; }
@@ -29,3 +29,28 @@ header nav a:hover { color: var(--ink); }
 .doc h1 { font-size: 28px; } .doc h2 { font-size: 19px; margin-top: 28px; }
 .doc li { margin: 4px 0; } .doc p, .doc li { color: #d8d2e8; }
 footer { text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 50px; }
+h2 { font-size: 24px; margin: 0 0 12px; }
+section { margin-top: 64px; }
+.hero { margin-top: 0; }
+.btn.big { font-size: 18px; padding: 16px 32px; }
+.hero.again { padding: 20px 0 0; }
+.shot { margin: 10px 0 0; }
+.shot img, .feature img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 60px -20px #7c4dff66; }
+code { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 0.9em; }
+.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 12px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 42px 1fr; column-gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; }
+.steps li::before { content: counter(s); grid-row: span 2; width: 34px; height: 34px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; display: grid; place-items: center; }
+.steps li span { color: var(--muted); font-size: 15px; }
+.feature { display: grid; grid-template-columns: 1fr 1.5fr; gap: 28px; align-items: center; }
+.feature.rev > div { order: 2; }
+.feature p, .feature li { color: var(--muted); }
+.feature ul { padding-left: 20px; margin: 10px 0 0; font-size: 15px; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; margin-top: 10px; }
+details summary { cursor: pointer; font-weight: 600; }
+details p { color: var(--muted); margin: 8px 0 0; }
+@media (max-width: 760px) {
+  .feature { grid-template-columns: 1fr; }
+  .feature.rev > div { order: 0; }
+  header { flex-wrap: wrap; }
+  header nav { margin-left: 0; width: 100%; gap: 16px; font-size: 14px; }
+}
