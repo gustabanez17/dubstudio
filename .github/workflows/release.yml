@@ -35,8 +35,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # what changed, as typed in release.ps1 1.2.3 "o que mudou" (shown in the app update pop-up)
+          # what changed, as typed in release.ps1 1.2.3 "o que mudou" (shown on the GitHub release page)
           NOTES="$(git log -1 --format=%s | sed -E 's/^Vers[^ ]* [0-9.]+:? *//')"
           [ -n "$NOTES" ] || NOTES="Correções e melhorias."
-          gh release create "$GITHUB_REF_NAME" dist/dubstudio-update.zip dist/dubstudio-update.zip.sha256 \
-            --title "Dubstudio $GITHUB_REF_NAME" --notes "$NOTES"
+          # carry the installer over from the previous release, so the README's "latest/download" link never breaks
+          # (an older installer is fine: on first start the app updates itself to this version)
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern Dubstudio-Setup.exe --dir dist || echo "no installer to carry over"
+          ASSETS="dist/dubstudio-update.zip dist/dubstudio-update.zip.sha256"
+          [ -f dist/Dubstudio-Setup.exe ] && ASSETS="$ASSETS dist/Dubstudio-Setup.exe"
+          gh release create "$GITHUB_REF_NAME" $ASSETS --title "Dubstudio $GITHUB_REF_NAME" --notes "$NOTES"

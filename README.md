@@ -2,6 +2,16 @@
 
 App de desktop (Windows), **100% gratuito**, para roteirizar e traduzir vídeos de YouTubers brasileiros encaixando no tempo, e para captar novos clientes.
 
+## ⬇️ Baixar
+
+**[Baixar o Dubstudio para Windows (Dubstudio-Setup.exe)](https://github.com/gustabanez17/dubstudio/releases/latest/download/Dubstudio-Setup.exe)**
+
+Abra o arquivo e siga o instalador (não precisa ser administrador). Depois, o próprio app avisa quando houver versão nova e se atualiza sozinho.
+
+- Windows 10 ou 11, 64 bits. O download é grande (~1 GB) porque inclui a transcrição por placa de vídeo (NVIDIA); sem placa NVIDIA, ela roda no processador, mais devagar.
+- Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo** (o instalador não tem assinatura paga).
+- Para desinstalar: *Configurações do Windows → Aplicativos → Dubstudio*. Seus vídeos e configurações ficam em `%APPDATA%\DubStudio`.
+
 ## Fluxo de um vídeo
 
 1. **Novo vídeo**: cole o **link do YouTube** (ou escolha o arquivo) e, se quiser, **cole o roteiro** corrigido (ou importe do Word). Marque os idiomas.
@@ -50,7 +60,16 @@ Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
 .\build.ps1
 ```
 
-Gera `dist\dubstudio\` (com o `dubstudio.exe`); copie a pasta inteira para o PC dela. **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
+Gera `dist\dubstudio\` (com o `dubstudio.exe`). **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
+
+### Instalador para download
+
+```powershell
+.\build.ps1 -Installer
+gh release upload v1.0.2 dist\Dubstudio-Setup.exe --clobber
+```
+
+Gera `dist\Dubstudio-Setup.exe` (precisa do [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`) e anexa à última versão publicada, que é para onde o link **Baixar** aponta. Cada versão nova publicada pelo `release.ps1` leva o instalador da anterior junto, então o link nunca quebra. O instalador instala por usuário em `%LOCALAPPDATA%\Programs\Dubstudio`, cria os atalhos e aparece em *Aplicativos* para desinstalar. Ele só precisa ser gerado de novo quando as bibliotecas mudarem (`MIN_RUNTIME`); quem instalar uma versão antiga recebe o resto pelo pop-up de atualização.
 
 ## Login (Google, Discord ou e-mail)
 

@@ -1,5 +1,7 @@
-# Builds dist\dubstudio\dubstudio.exe (folder app: copy the whole folder to her PC).
+﻿# Builds dist\dubstudio\dubstudio.exe (folder app: copy the whole folder to her PC).
 # Run from a SHORT path (e.g. C:\dubstudio) - Windows' 260-char limit breaks the CUDA DLLs otherwise.
+# .\build.ps1 -Installer  also makes dist\Dubstudio-Setup.exe (one file for people to download; needs Inno Setup 6)
+param([switch]$Installer)
 $ErrorActionPreference = "Stop"
 if (-not (Test-Path .venv)) { python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt }
 
@@ -19,3 +21,12 @@ foreach ($exe in "ffmpeg", "ffprobe") {
     dubstudio.py
 
 Write-Host "Pronto: dist\dubstudio\dubstudio.exe"
+
+if ($Installer) {
+    $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { throw "Instale o Inno Setup: winget install JRSoftware.InnoSetup" }
+    $ver = [regex]::Match((Get-Content app\version.py -Raw), 'VERSION = "([^"]+)"').Groups[1].Value
+    & $iscc /Q "/DAppVersion=$ver" "/DSrc=dist\dubstudio" installer.iss
+    if ($LASTEXITCODE) { throw "Inno Setup falhou." }
+    Write-Host "Pronto: dist\Dubstudio-Setup.exe ($ver)"
+}
