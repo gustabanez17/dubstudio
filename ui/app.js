@@ -601,7 +601,13 @@ async function viewSettings() {
   const s = r.settings, sec = r.secrets;
   const keyField = (k, label, help) => `<label>${label} ${sec[k] ? "<span class='pill st-verde'>configurada</span>" : "<span class='pill'>não configurada</span>"}</label>
     <input type="password" data-secret="${k}" placeholder="${sec[k] ? "•••••••• (deixe vazio para manter)" : "cole aqui"}"><div class="muted small">${help}</div>`;
+  const conta = ME ? `<div class="card account">${ME.avatar ? `<img src="${esc(ME.avatar)}" alt="">` : `<span class="avatar big">${esc((ME.name || "?")[0].toUpperCase())}</span>`}
+      <div style="flex:1"><b>${esc(ME.name)}</b><div class="muted small">${esc(ME.email)} · entrou com ${esc(ME.provider)}</div>
+        <div class="muted small">Os vídeos, criadores, leads e chaves desta tela são só desta conta.</div></div>
+      <button class="btn" id="logout">Sair da conta</button></div>`
+    : AUTH.configured ? "" : `<div class="card account"><div style="flex:1"><b>Login desativado</b><div class="muted small">Sem login, todos que usam este PC veem os mesmos dados. Para ativar Google, Discord e e-mail, siga “Login” no README do projeto.</div></div></div>`;
   $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito. As chaves ficam no Gerenciador de Credenciais do Windows.</p>
+    ${conta}
     <div class="grid2"><div class="card"><h2>Leads e e-mail</h2>
       ${keyField("youtube_api_key", "Chave da YouTube Data API v3", "Grátis: console.cloud.google.com → ativar “YouTube Data API v3” → Credenciais → Criar chave de API.")}
       <label>Seu Gmail</label><input data-k="gmail_address" value="${esc(s.gmail_address)}">
@@ -638,6 +644,7 @@ async function viewSettings() {
   $("#pf").onclick = (e) => { if (e.target.dataset.rm) { e.preventDefault(); pf.splice(+e.target.dataset.rm, 1); renderPf(); } };
   $("#pf-add").onclick = async () => { pf.push(...(await call("pick_files", "any", true))); renderPf(); };
   $("#upd-check").onclick = () => checkUpdate(true);
+  if ($("#logout")) $("#logout").onclick = async () => { if (!confirm("Sair desta conta? Na próxima vez será preciso entrar de novo.")) return; await call("logout"); location.reload(); };
   if (UPDATE && UPDATE.available) showUpdate(UPDATE);
   $("#test-tr").onclick = async () => {
     $("#test-out").innerHTML = `<span class="spin"></span> testando (salve antes se mudou algo)…`;
@@ -686,10 +693,88 @@ function showUpdate(u) {
 }
 
 // ---------- boot ----------
+// ---------- login ----------
+let ME = null, AUTH = { configured: false, user: null };
+const ICONS = {
+  google: `<svg viewBox="0 0 48 48" width="20" height="20"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`,
+  discord: `<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#fff" d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.5 0L8.7 3a19.7 19.7 0 0 0-4.9 1.5C.7 9.1-.2 13.6.3 18.1a19.9 19.9 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.9-9.7-3.8-13.7zM8.5 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg>`,
+  email: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c9b8ff" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>`,
+};
+
+function showLogin(msg = "") {
+  document.body.classList.add("locked");
+  let el = $("#login");
+  if (!el) { el = document.createElement("div"); el.id = "login"; document.body.appendChild(el); }
+  el.innerHTML = `<div class="login-card">
+      <img class="login-mark" src="img/logo.png" alt=""><img class="login-word" src="img/wordmark.png" alt="Dubstudio">
+      <p class="muted">Entre para acessar os seus vídeos, criadores e leads.<br>Cada conta tem os próprios dados.</p>
+      <div id="login-body">
+        <button class="login-btn google" data-p="google">${ICONS.google}<span>Entrar com Google</span></button>
+        <button class="login-btn discord" data-p="discord">${ICONS.discord}<span>Entrar com Discord</span></button>
+        <button class="login-btn email" id="lg-email">${ICONS.email}<span>Entrar com e-mail</span></button>
+      </div>
+      <div class="login-msg ${msg ? "" : "hidden"}" id="login-msg">${esc(msg)}</div>
+    </div>`;
+  $$("[data-p]", el).forEach((b) => (b.onclick = () => oauthLogin(b.dataset.p)));
+  $("#lg-email").onclick = emailForm;
+}
+function loginWaiting(text, onCancel) {
+  $("#login-body").innerHTML = `<div class="login-wait"><span class="spin"></span> ${esc(text)}</div>
+    <button class="btn small" id="lg-cancel" style="margin-top:12px">Cancelar</button>`;
+  $("#lg-cancel").onclick = async () => { await call("login_cancel"); onCancel(); };
+}
+function loginDone(user) { if (!user || ME) return; ME = user; AUTH.user = user; $("#login")?.remove(); document.body.classList.remove("locked"); startApp(); }
+function loginFailed(e) { if (ME) return; showLogin(typeof e === "string" ? e : (e?.message || "Não foi possível entrar.")); }
+
+function oauthLogin(provider) {
+  loginWaiting(`Continue no navegador: entre com sua conta ${provider === "google" ? "Google" : "Discord"}…`, () => showLogin());
+  runTask(call("login", provider), "Aguardando login…").then(loginDone).catch(loginFailed);
+}
+function emailForm() {
+  $("#login-body").innerHTML = `<input id="lg-addr" type="email" placeholder="seu@email.com" autocomplete="email">
+    <button class="btn primary" id="lg-send" style="width:100%;margin-top:10px">Enviar link de acesso</button>
+    <a href="#" class="small muted" id="lg-back" style="display:block;margin-top:12px">← outras opções</a>`;
+  $("#lg-addr").focus();
+  $("#lg-back").onclick = (e) => { e.preventDefault(); showLogin(); };
+  const send = () => {
+    const addr = $("#lg-addr").value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) return toast("Digite um e-mail válido.", true);
+    $("#login-body").innerHTML = `<div class="login-wait"><span class="spin"></span> Enviamos um e-mail para <b>${esc(addr)}</b>.</div>
+      <p class="small muted">Abra o link neste computador, ou digite o código que veio no e-mail:</p>
+      <div class="row"><input id="lg-code" inputmode="numeric" maxlength="10" placeholder="código" style="flex:1;width:auto;text-align:center;letter-spacing:4px">
+        <button class="btn primary" id="lg-ok">Entrar</button></div>
+      <button class="btn small" id="lg-cancel" style="margin-top:12px">Cancelar</button>`;
+    $("#lg-cancel").onclick = async () => { await call("login_cancel"); showLogin(); };
+    const verify = async () => { const code = $("#lg-code").value.trim(); if (!code) return; try { loginDone(await call("login_email_code", addr, code)); } catch (e) { /* toast shown */ } };
+    $("#lg-ok").onclick = verify;
+    $("#lg-code").onkeydown = (e) => { if (e.key === "Enter") verify(); };
+    runTask(call("login_email", addr), "Aguardando o link do e-mail…").then(loginDone).catch((e) => { if (!ME && !String(e).includes("cancelado")) loginFailed(e); });
+  };
+  $("#lg-send").onclick = send;
+  $("#lg-addr").onkeydown = (e) => { if (e.key === "Enter") send(); };
+}
+function paintMe() {
+  const el = $("#me"); if (!el) return;
+  if (!ME) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  el.innerHTML = `${ME.avatar ? `<img src="${esc(ME.avatar)}" alt="">` : `<span class="avatar">${esc((ME.name || "?")[0].toUpperCase())}</span>`}
+    <div><b>${esc(ME.name)}</b><span>${esc(ME.provider)}</span></div>`;
+  el.onclick = () => go("settings");
+}
+
+// ---------- boot ----------
 window.addEventListener("pywebviewready", async () => {
   api = window.pywebview.api;
+  AUTH = await call("auth_status");
+  if (AUTH.configured && !AUTH.user) return showLogin();
+  ME = AUTH.user;
+  startApp();
+});
+
+async function startApp() {
   const r = await call("get_settings");
   LANGS = r.languages; DEFAULT_CPS = r.default_cps; SETTINGS = r.settings;
+  paintMe();
   go("videos");
   if (api.check_update) setTimeout(() => checkUpdate(false), 3000);
   // Daily leads: the first time the app opens each day, search in the background (needs the free YouTube key).
@@ -698,4 +783,4 @@ window.addEventListener("pywebviewready", async () => {
     await call("save_settings", { last_leads_run: today }, {});
     runTask(call("find_leads"), "Buscando os leads de hoje…").then((res) => toast("Leads do dia: " + res.message)).catch(() => {});
   }
-});
+}

@@ -10,12 +10,36 @@ from pathlib import Path
 import keyring
 
 APP_NAME = "DubStudio"
-DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+ROOT_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
+ROOT_DIR.mkdir(parents=True, exist_ok=True)
+PROFILES_DIR = ROOT_DIR / "perfis"
+
+# Active profile. Every logged-in account has its own folder (database, settings, projects) and its own
+# keys in the Credential Manager, so people sharing the app never see each other's data.
+# Before login (or when login isn't configured) the paths point at ROOT_DIR.
+PROFILE = None
+LOCKED = False  # True while login is required and nobody is logged in
+DATA_DIR = ROOT_DIR
 PROJECTS_DIR = DATA_DIR / "projetos"
-PROJECTS_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "dubstudio.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
+
+
+def set_profile(profile_id):
+    """Switch every path (and the secrets namespace) to the given account. None = shared/legacy folder."""
+    global PROFILE, LOCKED, DATA_DIR, PROJECTS_DIR, DB_PATH, SETTINGS_PATH
+    PROFILE = profile_id
+    LOCKED = False
+    DATA_DIR = PROFILES_DIR / profile_id if profile_id else ROOT_DIR
+    PROJECTS_DIR = DATA_DIR / "projetos"
+    DB_PATH = DATA_DIR / "dubstudio.db"
+    SETTINGS_PATH = DATA_DIR / "settings.json"
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _service():
+    return f"{APP_NAME}:{PROFILE}" if PROFILE else APP_NAME
+
 
 SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key"]
 
@@ -70,17 +94,17 @@ def save_settings(new: dict) -> dict:
 
 
 def get_secret(name: str) -> str:
-    return keyring.get_password(APP_NAME, name) or ""
+    return keyring.get_password(_service(), name) or ""
 
 
 def set_secret(name: str, value: str) -> None:
     if name not in SECRET_KEYS:
         raise ValueError(name)
     if value:
-        keyring.set_password(APP_NAME, name, value)
+        keyring.set_password(_service(), name, value)
     else:
         try:
-            keyring.delete_password(APP_NAME, name)
+            keyring.delete_password(_service(), name)
         except keyring.errors.PasswordDeleteError:
             pass
 

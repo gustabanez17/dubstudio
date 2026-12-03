@@ -52,6 +52,21 @@ Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
 
 Gera `dist\DubStudio\`; copie a pasta inteira para o PC dela. **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
 
+## Login (Google, Discord ou e-mail)
+
+Cada pessoa entra com a própria conta e tem os próprios vídeos, criadores, leads, configurações e chaves (`%APPDATA%\DubStudio\perfis\<conta>`). Não existe cadastro dentro do app: quem valida é o Google, o Discord ou o e-mail. A primeira conta que entrar fica com os dados criados antes do login existir.
+
+O login passa pelo **Supabase Auth** (plano grátis), que conversa com os três provedores. Configuração, uma vez só:
+
+1. Crie um projeto em [supabase.com](https://supabase.com) (grátis).
+2. **Authentication → URL Configuration → Redirect URLs**: adicione `http://localhost:53682/callback`.
+3. **Google**: no [Google Cloud Console](https://console.cloud.google.com/apis/credentials), *Criar credenciais → ID do cliente OAuth → Aplicativo da Web*, com o URI de redirecionamento `https://<seu-projeto>.supabase.co/auth/v1/callback`. Cole o ID e a chave secreta em **Authentication → Providers → Google** no Supabase.
+4. **Discord**: em [discord.com/developers](https://discord.com/developers/applications), *New Application → OAuth2*, adicione o redirect `https://<seu-projeto>.supabase.co/auth/v1/callback` e cole o Client ID e o Client Secret em **Providers → Discord**.
+5. **E-mail**: já vem ativo. Para o e-mail também trazer um código (além do link), edite **Authentication → Emails → Magic Link** e inclua `{{ .Token }}`. O plano grátis envia poucos e-mails por hora; para mais, configure um SMTP próprio em **Authentication → Emails → SMTP**.
+6. Em `app/auth_config.py`, preencha `SUPABASE_URL` e `SUPABASE_ANON_KEY` (Project Settings → API; essa chave é pública) e publique uma versão.
+
+Enquanto `auth_config.py` estiver vazio, o app abre sem login (todos no PC veem os mesmos dados).
+
 ## Atualizações
 
 O app verifica sozinho se há versão nova (Configurações → **Atualizações**: *Verificar*, *Baixar e instalar*, *Reiniciar agora*). A atualização é pequena (só o código do app e das telas) e fica em `%APPDATA%\DubStudio\updates`. O instalador grande só precisa ser gerado de novo quando as bibliotecas mudam (`MIN_RUNTIME` em `app/version.py` e `RUNTIME` em `main.py`).

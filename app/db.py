@@ -4,9 +4,9 @@ import sqlite3
 import threading
 from datetime import datetime
 
-from .config import DB_PATH
+from . import config
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS creators (
@@ -58,21 +58,40 @@ CREATE TABLE IF NOT EXISTS rejected_channels (
 """
 
 
-def connect():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
+MIGRATIONS = [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_done", "TEXT DEFAULT '{}'"),
+              ("creators", "cps", "TEXT DEFAULT '{}'"),
+              ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''")]
+
+_conn = None
+_conn_path = None
 
 
-_conn = connect()
-_conn.executescript(SCHEMA)
-# migrations for databases created by older versions
-for table, col, ddl in [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_done", "TEXT DEFAULT '{}'"),
-                        ("creators", "cps", "TEXT DEFAULT '{}'"),
-                        ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''")]:
-    if col not in [r[1] for r in _conn.execute(f"PRAGMA table_info({table})")]:
-        _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
-_conn.commit()
+def _db():
+    """Connection to the active profile's database (reopened when the profile changes)."""
+    global _conn, _conn_path
+    if config.LOCKED:
+        raise RuntimeError("Faça login para continuar.")
+    if _conn is None or _conn_path != config.DB_PATH:
+        if _conn is not None:
+            _conn.close()
+        conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(SCHEMA)
+        for table, col, ddl in MIGRATIONS:  # databases created by older versions
+            if col not in [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        conn.commit()
+        _conn, _conn_path = conn, config.DB_PATH
+    return _conn
+
+
+def close():
+    global _conn, _conn_path
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+        _conn = _conn_path = None
+
 
 JSON_COLS = {"segments": "[]", "dubs": "{}", "translations": "{}", "parts_done": "{}", "languages": "[]", "cps": "{}", "tr_src": "{}"}
 
@@ -83,15 +102,16 @@ def now():
 
 def q(sql, params=(), one=False):
     with _lock:
-        cur = _conn.execute(sql, params)
+        cur = _db().execute(sql, params)
         rows = [dict(r) for r in cur.fetchall()]
     return (rows[0] if rows else None) if one else rows
 
 
 def x(sql, params=()):
     with _lock:
-        cur = _conn.execute(sql, params)
-        _conn.commit()
+        conn = _db()
+        cur = conn.execute(sql, params)
+        conn.commit()
         return cur.lastrowid
 
 

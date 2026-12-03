@@ -20,7 +20,7 @@ from pathlib import Path
 
 import webview
 
-from . import align, config, db, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
+from . import align, auth, config, db, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
 from .languages import default_cps, names
 from .version import VERSION
 
@@ -136,6 +136,29 @@ class Api:
             media.run([media._bin("ffmpeg"), "-y", "-v", "error", "-ss", f"{max(0, start - 0.15):.2f}",
                        "-to", f"{end + 0.25:.2f}", "-i", job["video_path"], "-vn", "-ac", "1", "-b:a", "96k", str(out)])
         return "data:audio/mpeg;base64," + base64.b64encode(out.read_bytes()).decode()
+
+    # ---------------- login ----------------
+    def auth_status(self):
+        """First call restores the saved session (or unlocks the app when login isn't configured)."""
+        if not getattr(self, "_auth_ready", False):
+            self._auth_ready = True
+            return auth.init()
+        return auth.status()
+
+    def login(self, provider):
+        return self._bg(lambda progress: auth.login_oauth(provider, progress))
+
+    def login_email(self, email):
+        return self._bg(lambda progress: auth.email_start(email, progress))
+
+    def login_email_code(self, email, code):
+        return auth.email_code(email, code)
+
+    def login_cancel(self):
+        return auth.cancel()
+
+    def logout(self):
+        return auth.logout()
 
     # ---------------- settings ----------------
     def get_settings(self):

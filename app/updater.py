@@ -17,7 +17,7 @@ import requests
 from . import config
 from .version import REPO, VERSION
 
-UPD_DIR = config.DATA_DIR / "updates"
+UPD_DIR = config.ROOT_DIR / "updates"  # shared by every account
 ASSET = "dubstudio-update.zip"
 HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "DubStudio-updater"}
 
