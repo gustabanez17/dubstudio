@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Política de Privacidade: Dubstudio</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a href="./"><img class="mark" src="icon.png" alt=""></a>
+    <a href="./"><img class="word" src="wordmark.png" alt="Dubstudio"></a>
+    <nav>
+      <a href="./">Início</a>
+      <a href="https://github.com/gustabanez17/dubstudio">GitHub</a>
+    </nav>
+  </header>
+
+  <article class="doc">
+    <h1>Política de Privacidade</h1>
+    <p>Última atualização: 3 de dezembro de 2026.</p>
+    <p>O Dubstudio é um aplicativo gratuito e de código aberto para Windows. Ele funciona no seu computador: seus vídeos, roteiros, traduções e configurações ficam salvos no próprio PC, e não em servidores do Dubstudio.</p>
+
+    <h2>1. Login</h2>
+    <p>Para separar os dados de cada pessoa que usa o app no mesmo computador, o Dubstudio pede login com Google, Discord ou e-mail. O login é feito pelo <a href="https://supabase.com/privacy">Supabase</a>, um serviço de autenticação. Recebemos apenas:</p>
+    <ul>
+      <li>seu nome, e-mail e foto de perfil, e um identificador da conta.</li>
+    </ul>
+    <p>Esses dados servem só para identificar a sua conta e mostrar quem está conectado. Eles ficam registrados no serviço de login (Supabase) e no seu computador. Não pedimos acesso a e-mails, contatos, arquivos, agenda ou qualquer outro dado da sua conta Google ou Discord, e nada é vendido ou compartilhado com terceiros para publicidade.</p>
+    <p>O uso de informações recebidas das APIs do Google segue a <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de Dados do Usuário dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado.</p>
+
+    <h2>2. O que fica no seu computador</h2>
+    <ul>
+      <li>Vídeos, áudios, transcrições, roteiros, traduções e exportações: na pasta <code>%APPDATA%\DubStudio</code>, separados por conta.</li>
+      <li>Chaves de API e senhas que você configurar (por exemplo, a chave do Gemini ou do YouTube): no Gerenciador de Credenciais do Windows.</li>
+      <li>A transcrição da fala é feita no próprio PC; o áudio do vídeo não é enviado para nenhum serviço.</li>
+    </ul>
+
+    <h2>3. Serviços externos que você escolhe usar</h2>
+    <p>Algumas funções só funcionam conversando com serviços de terceiros, sempre a partir do seu computador e com as suas próprias chaves:</p>
+    <ul>
+      <li><b>YouTube</b>: para baixar o vídeo de um link que você colar e, na tela de Leads, para buscar canais públicos (YouTube Data API).</li>
+      <li><b>Tradução</b>: o texto do roteiro é enviado ao serviço de tradução escolhido em Configurações: Google Gemini, Google Tradutor ou Ollama (este roda no próprio PC e não envia nada).</li>
+      <li><b>Gmail</b>: se você configurar, os e-mails de contato da tela de Leads são enviados pela sua conta.</li>
+      <li><b>GitHub</b>: o app consulta o GitHub para saber se há uma versão nova e baixar a atualização.</li>
+    </ul>
+    <p>Cada um desses serviços tem a sua própria política de privacidade.</p>
+
+    <h2>4. Seus direitos</h2>
+    <ul>
+      <li>Você pode sair da conta a qualquer momento em Configurações → Conta.</li>
+      <li>Para apagar os dados do computador, desinstale o app e apague a pasta <code>%APPDATA%\DubStudio</code>.</li>
+      <li>Para pedir a exclusão do registro de login, abra um pedido em <a href="https://github.com/gustabanez17/dubstudio/issues">github.com/gustabanez17/dubstudio/issues</a>.</li>
+    </ul>
+
+    <h2>5. Contato e mudanças</h2>
+    <p>Dúvidas sobre privacidade: <a href="https://github.com/gustabanez17/dubstudio/issues">abra um pedido no GitHub</a>. Se esta política mudar, a nova versão será publicada nesta página com a data atualizada.</p>
+  </article>
+
+  <footer><a href="./">Dubstudio</a> · código aberto (licença MIT)</footer>
+</div>
+</body>
+</html>
