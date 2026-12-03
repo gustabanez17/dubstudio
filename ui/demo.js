@@ -50,6 +50,7 @@
     const clone = (x) => JSON.parse(JSON.stringify(x));
     const copy = async (text) => { try { await navigator.clipboard.writeText(text); } catch (e) { console.log(text); } };
     let taskN = 0;
+    const demoUser = (provider) => ({ id: "demo", name: "Gustavo", email: "gustavo@exemplo.com", avatar: "", provider: provider || "E-mail" });
     const task = (work) => { const id = "demo" + ++taskN; setTimeout(async () => {
       try { window.onTask(id, "done", await work((m) => window.onTask(id, "progress", m))); } catch (e) { window.onTask(id, "error", e.message || String(e)); }
     }, 60); return id; };
@@ -75,10 +76,11 @@
         languages: { en: "Inglês", es: "Espanhol", fr: "Francês", de: "Alemão", it: "Italiano", ja: "Japonês" },
         default_cps: { en: 15, es: 15.5, fr: 15, de: 14.5, it: 15, ja: 7.5 }, engine: "Google Tradutor (literal) — demo", data_dir: "(demo)", version: "demo" }),
       save_settings: async (s) => { Object.assign(db.settings, s); return window.pywebview.api.get_settings(); },
-      auth_status: async () => ({ configured: true, user: JSON.parse(sessionStorage.getItem("demoUser") || "null") }),
-      login: async (provider) => task(async () => { await new Promise((r) => setTimeout(r, 1500)); const u = { id: "demo", name: "Conta Demo", email: "demo@exemplo.com", avatar: "", provider: provider === "google" ? "Google" : "Discord" }; sessionStorage.setItem("demoUser", JSON.stringify(u)); return u; }),
+      // the demo account is always Gustavo (gustavo@exemplo.com), whatever was typed at login
+      auth_status: async () => { const p = sessionStorage.getItem("demoUser"); return { configured: true, user: p ? demoUser(JSON.parse(p).provider) : null }; },
+      login: async (provider) => task(async () => { await new Promise((r) => setTimeout(r, 1500)); const u = demoUser(provider === "google" ? "Google" : "Discord"); sessionStorage.setItem("demoUser", JSON.stringify(u)); return u; }),
       login_email: async (email) => task(() => new Promise(() => {})),
-      login_email_code: async (email) => { const u = { id: "demo", name: email.split("@")[0], email, avatar: "", provider: "E-mail" }; sessionStorage.setItem("demoUser", JSON.stringify(u)); return u; },
+      login_email_code: async () => { const u = demoUser("E-mail"); sessionStorage.setItem("demoUser", JSON.stringify(u)); return u; },
       login_cancel: async () => true,
       logout: async () => { sessionStorage.removeItem("demoUser"); return { configured: true, user: null }; },
       // open the preview with ?update to see the update pop-up
