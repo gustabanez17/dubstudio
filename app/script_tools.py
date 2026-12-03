@@ -84,9 +84,12 @@ def _fmt_ts(t):
 
 # ---------------------------------------------------------------- exports
 def _srt_ts(t):
-    h, rem = divmod(t, 3600)
-    m, s = divmod(rem, 60)
-    return f"{int(h):02d}:{int(m):02d}:{int(s):02d},{int(round((s - int(s)) * 1000)):03d}"
+    # round to whole milliseconds first, so 59.9996 becomes 00:01:00,000 and never 00:00:59,1000
+    ms = int(round((t or 0) * 1000))
+    h, rem = divmod(ms, 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
 def export_srt(segments, texts, path):
