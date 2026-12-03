@@ -1,4 +1,4 @@
-# Publishes a new version to the app: .\release.ps1 1.0.1 "o que mudou"
+﻿# Publishes a new version to the app: .\release.ps1 1.0.1 "o que mudou"
 # Bumps app/version.py, commits, tags and pushes. GitHub Actions then builds the update and the app offers it.
 param([Parameter(Mandatory)][string]$Version, [string]$Message = "")
 $ErrorActionPreference = "Stop"
