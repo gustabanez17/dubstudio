@@ -136,3 +136,26 @@ h1 { letter-spacing: -0.2px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #2c2640; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: #3d3460; background-clip: padding-box; } ::-webkit-scrollbar-track { background: transparent; }
 a { color: var(--accent-2); }
+/* ---- smooth dropdowns (see enhanceSelect in app.js) ---- */
+.dd { position: relative; width: 100%; min-width: 130px; }
+.dd-native { display: none !important; }
+.dd-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; font: inherit; font-size: 13.5px;
+  background: linear-gradient(180deg, #1d1929, #17141f); color: var(--ink); border: 1px solid var(--line); border-radius: 10px;
+  padding: 7px 12px; cursor: pointer; text-align: left; transition: border-color .18s, box-shadow .18s, background .18s; }
+.dd-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-btn i { font-style: normal; color: var(--accent-2); line-height: 1; margin-top: -5px; transition: transform .2s ease; }
+.dd-btn:hover { border-color: #7c4dff80; background: linear-gradient(180deg, #221d31, #1a1624); }
+.dd-btn:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #7c4dff2e; }
+.dd.open .dd-btn { border-color: var(--accent); box-shadow: 0 0 0 3px #7c4dff2e; }
+.dd.open .dd-btn i { transform: rotate(180deg) translateY(-5px); }
+.dd-menu { display: none; position: fixed; z-index: 60; max-height: 280px; overflow: auto; padding: 5px;
+  background: #18151f; border: 1px solid #7c4dff55; border-radius: 12px; box-shadow: 0 18px 44px -10px #000e, 0 0 24px -8px #7c4dff66; }
+.dd.open .dd-menu { display: block; animation: ddIn .16s ease-out; }
+.dd-opt { padding: 8px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap; font-size: 13.5px; transition: background .12s; }
+.dd-opt:hover { background: #7c4dff24; }
+.dd-opt.on { background: var(--grad); color: #fff; font-weight: 600; }
+@keyframes ddIn { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+input[type="checkbox"] { accent-color: var(--accent); }
+
+/* leads: room between the search button and the status filters */
+.tabs { margin: 22px 0 18px; gap: 8px; }

@@ -38,6 +38,42 @@ function modal(html) { $("#modal-card").innerHTML = html; $("#modal").classList.
 function closeModal() { $("#modal").classList.add("hidden"); }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
+// ---------- smooth dropdowns: every <select> gets a styled button + menu (the select stays as the value holder) ----------
+const SELECT_VALUE = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+function closeDropdowns(except) { $$(".dd.open").forEach((d) => d !== except && d.classList.remove("open")); }
+function enhanceSelect(sel) {
+  if (sel._dd) return; sel._dd = true;
+  const wrap = document.createElement("div");
+  wrap.className = "dd"; wrap.style.cssText = sel.style.cssText;
+  sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel); sel.classList.add("dd-native");
+  const btn = document.createElement("button"), menu = document.createElement("div");
+  btn.type = "button"; btn.className = "dd-btn"; menu.className = "dd-menu";
+  wrap.append(btn, menu);
+  const paint = () => { btn.innerHTML = `<span>${esc(sel.options[sel.selectedIndex]?.text || "")}</span><i>⌄</i>`; };
+  const pick = (i) => { if (i < 0 || i >= sel.options.length || i === sel.selectedIndex) return; sel.selectedIndex = i; paint(); sel.dispatchEvent(new Event("change", { bubbles: true })); };
+  const open = () => {
+    closeDropdowns(wrap);
+    menu.innerHTML = [...sel.options].map((o, i) => `<div class="dd-opt ${i === sel.selectedIndex ? "on" : ""}" data-i="${i}">${esc(o.text)}</div>`).join("");
+    const r = btn.getBoundingClientRect(), below = window.innerHeight - r.bottom;
+    Object.assign(menu.style, { left: r.left + "px", minWidth: r.width + "px", top: "", bottom: "" });
+    if (below < 200 && r.top > below) menu.style.bottom = window.innerHeight - r.top + 6 + "px"; else menu.style.top = r.bottom + 6 + "px";
+    wrap.classList.add("open");
+    menu.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+  btn.onclick = (e) => { e.stopPropagation(); wrap.classList.contains("open") ? wrap.classList.remove("open") : open(); };
+  btn.onkeydown = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pick(sel.selectedIndex + (e.key === "ArrowDown" ? 1 : -1)); if (wrap.classList.contains("open")) open(); }
+    else if (e.key === "Escape") wrap.classList.remove("open");
+  };
+  menu.onclick = (e) => { e.stopPropagation(); const o = e.target.closest(".dd-opt"); if (!o) return; pick(+o.dataset.i); wrap.classList.remove("open"); };
+  Object.defineProperty(sel, "value", { get() { return SELECT_VALUE.get.call(sel); }, set(v) { SELECT_VALUE.set.call(sel, v); paint(); } });
+  paint();
+}
+document.addEventListener("click", () => closeDropdowns());
+window.addEventListener("resize", () => closeDropdowns());
+document.addEventListener("scroll", (e) => { if (!e.target.closest?.(".dd-menu")) closeDropdowns(); }, true);
+new MutationObserver(() => $$("select:not(.dd-native)").forEach(enhanceSelect)).observe(document.body, { childList: true, subtree: true });
+
 // ---------- navigation ----------
 $$("nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.view, b.dataset.view === "videos" ? { jobId: null } : {})));
 function go(view, opts = {}) {
