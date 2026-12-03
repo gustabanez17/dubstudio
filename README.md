@@ -52,5 +52,17 @@ Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
 
 Gera `dist\DubStudio\`; copie a pasta inteira para o PC dela. **Rode a partir de um caminho curto** (ex.: `C:\dubstudio`), porque o limite de 260 caracteres do Windows quebra as DLLs da CUDA. Na GTX 1660 Ti, se faltar memória de vídeo, use `large-v3-turbo`.
 
+## Atualizações
+
+O app verifica sozinho se há versão nova (Configurações → **Atualizações**: *Verificar*, *Baixar e instalar*, *Reiniciar agora*). A atualização é pequena (só o código do app e das telas) e fica em `%APPDATA%\DubStudio\updates`. O instalador grande só precisa ser gerado de novo quando as bibliotecas mudam (`MIN_RUNTIME` em `app/version.py` e `RUNTIME` em `main.py`).
+
+### Publicar uma versão (só o dono do repositório)
+
+```powershell
+.\release.ps1 1.0.1 "o que mudou"
+```
+
+O script atualiza `app/version.py`, faz o commit, cria a tag `v1.0.1` e envia. O GitHub Actions (`.github/workflows/release.yml`) só publica se a tag foi enviada pelo dono do repositório, está na `main` e bate com a versão do código. Contribuições de outras pessoas chegam como pull request e só entram se forem aceitas.
+
 ## Para depois
 - Gerar os áudios direto pelo ElevenLabs (API com os créditos dela) e encaixar automaticamente.
