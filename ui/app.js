@@ -998,7 +998,7 @@ async function checkHiddenEmails(rows) {  // leads not checked yet (older ones):
 
 function mailModal(l) {
   const files = [...(SETTINGS.portfolio_files || [])];
-  const render = () => ($("#mm-files").innerHTML = files.length ? files.map((f, i) => `<div class="row small">📎 ${esc(f.split(/[\\/]/).pop())} <a href="#" data-rm="${i}" class="muted">remover</a></div>`).join("") : `<span class="muted small">Sem anexos. Defina o portfólio padrão em Configurações.</span>`);
+  const render = () => ($("#mm-files").innerHTML = files.length ? files.map((f, i) => `<div class="row small">📎 ${esc(f.split(/[\\/]/).pop())} <a href="#" data-rm="${i}" class="muted">remover</a></div>`).join("") : `<span class="muted small">Sem anexos. Defina o portfólio padrão no ⚙ da tela Leads (passo 3).</span>`);
   modal(`<h2>E-mail para ${esc(l.title)}</h2>
     <label>Para</label><input id="mm-to" value="${esc(l.email)}" placeholder="email@do-canal.com">
     <label>Assunto</label><input id="mm-subj" value="${esc(l.email_draft_subject)}">
