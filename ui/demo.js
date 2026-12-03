@@ -135,7 +135,7 @@
       update_lead: async (id, f) => { Object.assign(db.leads.find((l) => l.id === id), f); return true; },
       send_lead_email: async () => { throw new Error("Demo: o envio pelo Gmail funciona só no app instalado."); },
     } };
-    document.title = "DubStudio (demo)";
+    document.title = "Dubstudio (demo)";
     window.dispatchEvent(new Event("pywebviewready"));
   }, 800);
 })();

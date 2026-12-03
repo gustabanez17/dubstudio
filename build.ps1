@@ -8,7 +8,7 @@ foreach ($exe in "ffmpeg", "ffprobe") {
     if (-not (Test-Path "bin\$exe.exe")) { Copy-Item (Get-Command $exe).Source "bin\$exe.exe" }
 }
 
-.\.venv\Scripts\pyinstaller --noconfirm --clean --windowed --name DubStudio `
+.\.venv\Scripts\pyinstaller --noconfirm --clean --windowed --name DubStudio --icon ui\img\icon.ico `
     --add-data "ui;ui" --add-data "bin;bin" `
     --collect-all faster_whisper --collect-all ctranslate2 `
     --collect-binaries nvidia.cublas --collect-binaries nvidia.cudnn `
