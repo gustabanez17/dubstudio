@@ -109,12 +109,12 @@ async function viewVideos() {
   $("#main").innerHTML = `
     <div class="row spread"><div><h1>Vídeos</h1><p class="sub">Cole o link do YouTube (ou o roteiro): o app transcreve, encaixa no tempo e adapta a tradução para cada idioma. Você revisa lado a lado e exporta para o Premiere.</p></div>
     <button class="btn primary" id="new-job">+ Novo vídeo</button></div>
-    <div class="card">${jobs.length ? `<table><tr><th>Vídeo</th><th>Criador</th><th>Status</th><th>Tradução</th><th>Atualizado</th></tr>
+    <div class="card">${jobs.length ? `<table><tr><th>Vídeo</th><th>Youtuber</th><th>Status</th><th>Tradução</th><th>Atualizado</th></tr>
       ${jobs.map((j) => `<tr class="clickable" data-id="${j.id}"><td>${esc(j.title)}</td><td>${esc(j.creator || "-")}</td>
         <td><span class="pill">${esc(j.status)}</span></td>
         <td class="small">${Object.entries(j.languages).map(([l, n]) => `${esc(LANGS[l] || l)} ${n}/${j.phrases}`).join(" · ") || "-"}</td>
         <td class="time">${esc(j.updated_at.replace("T", " "))}</td></tr>`).join("")}</table>`
-      : `<div class="empty">Nenhum vídeo ainda. ${creators.length ? "Clique em “Novo vídeo”." : "Comece cadastrando um criador na aba Criadores."}</div>`}</div>`;
+      : `<div class="empty">Nenhum vídeo ainda. ${creators.length ? "Clique em “Novo vídeo”." : "Comece cadastrando um youtuber na aba Youtubers."}</div>`}</div>`;
   $$("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => go("videos", { jobId: +tr.dataset.id, lang: null })));
   $("#new-job").addEventListener("click", () => newJobModal(creators));
 }
@@ -124,9 +124,9 @@ function langChecks(selected) {
 }
 
 function newJobModal(creators) {
-  if (!creators.length) return toast("Cadastre um criador primeiro (aba Criadores).", true);
+  if (!creators.length) return toast("Cadastre um youtuber primeiro (aba Youtubers).", true);
   modal(`<h2>Novo vídeo</h2>
-    <label>Criador</label><select id="nj-creator">${creators.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+    <label>Youtuber</label><select id="nj-creator">${creators.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
     <label>Link do YouTube ou arquivo do vídeo</label>
     <div class="row"><input id="nj-src" placeholder="https://www.youtube.com/watch?v=…  (ou escolha o arquivo)" style="flex:1;width:auto"><button class="btn" id="nj-pick">Arquivo…</button></div>
     <label>Roteiro em português <span class="muted">(opcional: se colar, ele é usado no lugar da transcrição e encaixado no tempo do vídeo)</span></label>
@@ -514,10 +514,10 @@ function renderExport() {
 async function viewCreators(editId) {
   const creators = await call("list_creators");
   $("#main").innerHTML = `
-    <div class="row spread"><div><h1>Criadores</h1><p class="sub">Cada youtuber atendido: idiomas, glossário (correções automáticas e termos) e estilo. O glossário corrige a transcrição e orienta a tradução adaptada; o estilo define o tom.</p></div>
-    <button class="btn primary" id="new-c">+ Novo criador</button></div>
+    <div class="row spread"><div><h1>Youtubers</h1><p class="sub">Cada youtuber atendido: idiomas, glossário (correções automáticas e termos) e estilo. O glossário corrige a transcrição e orienta a tradução adaptada; o estilo define o tom.</p></div>
+    <button class="btn primary" id="new-c">+ Novo youtuber</button></div>
     <div class="grid2"><div class="card">${creators.length ? `<table>${creators.map((c) => `<tr class="clickable" data-id="${c.id}"><td><b>${esc(c.name)}</b><div class="muted small">${c.languages.map((l) => esc(LANGS[l] || l)).join(", ") || "sem idiomas"}</div></td></tr>`).join("")}</table>` : `<div class="empty">Nenhum criador.</div>`}</div>
-    <div class="card" id="c-form"><div class="muted">Selecione ou crie um criador.</div></div></div>`;
+    <div class="card" id="c-form"><div class="muted">Selecione ou cadastre um youtuber.</div></div></div>`;
   $("#new-c").onclick = () => creatorForm({ name: "", languages: ["en", "es"], glossary: "", style_notes: "" });
   $$("tr[data-id]").forEach((tr) => (tr.onclick = () => creatorForm(creators.find((c) => c.id === +tr.dataset.id))));
   if (editId) creatorForm(creators.find((c) => c.id === editId));
@@ -525,7 +525,7 @@ async function viewCreators(editId) {
 
 function creatorForm(c) {
   const el = $("#c-form");
-  el.innerHTML = `<h2>${c.id ? esc(c.name) : "Novo criador"}</h2>
+  el.innerHTML = `<h2>${c.id ? esc(c.name) : "Novo youtuber"}</h2>
     <label>Nome</label><input id="cf-name" value="${esc(c.name)}">
     <label>Canal (link)</label><input id="cf-url" value="${esc(c.channel_url || "")}" placeholder="https://www.youtube.com/@...">
     <label>Idiomas que ele quer</label><div class="checks">${Object.entries(LANGS).map(([k, v]) => `<label><input type="checkbox" value="${k}" ${c.languages?.includes(k) ? "checked" : ""}>${esc(v)}</label>`).join("")}</div>
@@ -538,9 +538,9 @@ function creatorForm(c) {
     const data = { id: c.id, name: $("#cf-name").value.trim(), channel_url: $("#cf-url").value.trim(),
       languages: $$("#c-form .checks input:checked").map((i) => i.value), glossary: $("#cf-gloss").value, style_notes: $("#cf-style").value };
     if (!data.name) return toast("Informe o nome.", true);
-    const id = await call("save_creator", data); toast("Criador salvo."); viewCreators(id);
+    const id = await call("save_creator", data); toast("Youtuber salvo."); viewCreators(id);
   };
-  if ($("#cf-del")) $("#cf-del").onclick = async () => { if (confirm("Excluir criador?")) { await call("delete_creator", c.id); viewCreators(); } };
+  if ($("#cf-del")) $("#cf-del").onclick = async () => { if (confirm("Excluir youtuber?")) { await call("delete_creator", c.id); viewCreators(); } };
 }
 
 // =====================================================================
@@ -603,7 +603,7 @@ async function viewSettings() {
     <input type="password" data-secret="${k}" placeholder="${sec[k] ? "•••••••• (deixe vazio para manter)" : "cole aqui"}"><div class="muted small">${help}</div>`;
   const conta = ME ? `<div class="card account">${ME.avatar ? `<img src="${esc(ME.avatar)}" alt="">` : `<span class="avatar big">${esc((ME.name || "?")[0].toUpperCase())}</span>`}
       <div style="flex:1"><b>${esc(ME.name)}</b><div class="muted small">${esc(ME.email)} · entrou com ${esc(ME.provider)}</div>
-        <div class="muted small">Os vídeos, criadores, leads e chaves desta tela são só desta conta.</div></div>
+        <div class="muted small">Os vídeos, youtubers, leads e chaves desta tela são só desta conta.</div></div>
       <button class="btn" id="logout">Sair da conta</button></div>`
     : AUTH.configured ? "" : `<div class="card account"><div style="flex:1"><b>Login desativado</b><div class="muted small">Sem login, todos que usam este PC veem os mesmos dados. Para ativar Google, Discord e e-mail, siga “Login” no README do projeto.</div></div></div>`;
   $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito. As chaves ficam no Gerenciador de Credenciais do Windows.</p>
@@ -674,7 +674,7 @@ async function checkUpdate(manual) {
   try { UPDATE = await api.check_update(); }
   catch (e) { if (out && manual) out.textContent = "❌ Não deu para verificar agora (sem internet?)."; return; }
   const badge = $('[data-view="settings"]');
-  if (badge) badge.textContent = UPDATE.available ? "⚙️ Configurações 🔔" : "⚙️ Configurações";
+  if (badge) badge.classList.toggle("has-update", !!UPDATE.available);
   if (out) { if (UPDATE.available) showUpdate(UPDATE); else if (manual) out.innerHTML = `✅ Você já está na versão mais nova (${esc(UPDATE.current)}).`; }
   if (!manual && UPDATE.available) toast(`Nova versão ${UPDATE.latest} disponível: Configurações → Atualizações.`);
 }
@@ -707,7 +707,7 @@ function showLogin(msg = "") {
   if (!el) { el = document.createElement("div"); el.id = "login"; document.body.appendChild(el); }
   el.innerHTML = `<div class="login-card">
       <img class="login-mark" src="img/logo.png" alt=""><img class="login-word" src="img/wordmark.png" alt="Dubstudio">
-      <p class="muted">Entre para acessar os seus vídeos, criadores e leads.<br>Cada conta tem os próprios dados.</p>
+      <p class="muted">Entre para acessar os seus vídeos, youtubers e leads.<br>Cada conta tem os próprios dados.</p>
       <div id="login-body">
         <button class="login-btn google" data-p="google">${ICONS.google}<span>Entrar com Google</span></button>
         <button class="login-btn discord" data-p="discord">${ICONS.discord}<span>Entrar com Discord</span></button>
