@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from app import db, leads
 
 
@@ -67,3 +71,79 @@ def test_find_daily_filters_and_saves(profile, monkeypatch):
     for cid in ("UCsmall", "UCpt", "UCdub"):
         assert db.known_channel(cid)
     assert leads.find_daily(limit=1)["added"] == 0  # daily limit already reached
+
+
+@pytest.mark.parametrize("body,expected", [
+    # what Google answered for her key: access denied, no "not enabled" reason
+    ({"code": 403, "message": "Permission denied on the service.", "status": "PERMISSION_DENIED",
+      "details": [{"reason": "ACCESS_DENIED", "metadata": {"service": "youtube.googleapis.com"}}]},
+     "conta de serviço"),
+    ({"code": 403, "message": "YouTube Data API v3 has not been used in project 123 before or it is disabled.",
+      "details": [{"reason": "SERVICE_DISABLED",
+                   "metadata": {"activationUrl": "https://console.developers.google.com/apis/api/youtube.googleapis.com/overview?project=123"}}]},
+     "project=123"),
+    ({"code": 403, "message": "Requests to this API youtube.googleapis.com method x are blocked.",
+      "details": [{"reason": "API_KEY_SERVICE_BLOCKED"}]}, "Restrições de API"),
+    ({"code": 400, "message": "API key not valid. Please pass a valid API key.",
+      "details": [{"reason": "API_KEY_INVALID"}]}, "está errada"),
+])
+def test_youtube_refusals_say_how_to_fix(monkeypatch, body, expected):
+    class Resp:
+        status_code = body["code"]
+        text = json.dumps({"error": body})
+
+        def json(self):
+            return json.loads(self.text)
+
+    monkeypatch.setattr(leads, "get_secret", lambda name: "k")
+    monkeypatch.setattr(leads.requests, "get", lambda *a, **k: Resp())
+    with pytest.raises(leads.LeadsError, match=expected):
+        leads._yt("search", q="x")
+
+
+class Page:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+
+def test_hidden_business_email_is_only_detected_never_read(monkeypatch):
+    asked = []
+    hidden = '"videoCountText":"196 vídeos","signInForBusinessEmail":{"content":"Faça login para ver este endereço de e-mail"}'
+    monkeypatch.setattr(leads.requests, "get", lambda url, **k: asked.append(url) or Page(hidden))
+    assert leads.has_hidden_email("https://www.youtube.com/@familialeao166/") is True
+    assert asked == ["https://www.youtube.com/@familialeao166/about"]
+    monkeypatch.setattr(leads.requests, "get", lambda url, **k: Page('"videoCountText":"10 vídeos"'))
+    assert leads.has_hidden_email("https://www.youtube.com/@outro") is False
+
+
+def test_older_leads_are_checked_once_and_the_answer_is_kept(profile, monkeypatch):
+    from app.api import Api
+
+    db.add_lead({"channel_id": "UC1", "title": "Filhote de leão", "url": "https://www.youtube.com/@familialeao166"})
+    db.add_lead({"channel_id": "UC2", "title": "Com e-mail", "url": "https://www.youtube.com/@x", "email": "a@b.com"})
+    calls = []
+    monkeypatch.setattr(leads, "has_hidden_email", lambda url: calls.append(url) or True)
+    by_title = {r["title"]: r["id"] for r in db.list_leads()}
+    api = Api()
+    assert api.check_hidden_email(by_title["Filhote de leão"]) is True
+    assert api.check_hidden_email(by_title["Filhote de leão"]) is True  # kept: YouTube is not asked again
+    assert api.check_hidden_email(by_title["Com e-mail"]) is False  # has an e-mail already: nothing to check
+    assert calls == ["https://www.youtube.com/@familialeao166"]
+    assert {r["title"]: r["email_hidden"] for r in db.list_leads()} == {"Filhote de leão": 1, "Com e-mail": None}
+
+
+def test_lead_settings_test_button_uses_one_cheap_call(monkeypatch):
+    from app.api import Api
+
+    seen = []
+    monkeypatch.setattr(leads, "_yt", lambda path, **p: seen.append((path, p)) or {"items": []})
+    assert Api().test_youtube_key() is True
+    assert seen == [("channels", {"part": "id", "forHandle": "@YouTube"})]
+
+
+def test_subscribers_written_like_youtube():
+    assert [leads.subs_short(n) for n in (999, 1500, 366000, 973999, 1250000, 1560000, 12345678, 1_000_000_000)] == \
+        ["999", "1,5 mil", "366 mil", "973 mil", "1,25 mi", "1,56 mi", "12,3 mi", "1 bi"]

@@ -80,14 +80,30 @@ def assemble_track(clips: list[tuple[float, str]], total_seconds: float, out_wav
     return out_wav
 
 
-def download_video(url: str, out_dir: Path, progress=lambda m: None) -> dict:
-    """Download a YouTube video (<=1080p mp4) with yt-dlp. Returns {path, title}."""
+def download_fraction(d: dict) -> float | None:
+    """0..1 of a yt-dlp progress hook, counting the video and audio files of a merged download as one."""
+    total = d.get("total_bytes") or d.get("total_bytes_estimate")
+    if not total:
+        return None
+    info = d.get("info_dict") or {}
+    ids = [f.get("format_id") for f in info.get("requested_formats") or []] or [info.get("format_id")]
+    i = ids.index(info.get("format_id")) if info.get("format_id") in ids else 0
+    return min(1.0, (i + min(1.0, d.get("downloaded_bytes", 0) / total)) / len(ids))
+
+
+def download_video(url: str, out_dir: Path, progress=lambda m, frac=None: None) -> dict:
+    """Download a YouTube video (<=1080p mp4) with yt-dlp. Returns {path, title}.
+    progress(message, fraction 0..1 or None)."""
     import yt_dlp
+
+    progress("Conectando ao YouTube…")
 
     def hook(d):
         if d.get("status") == "downloading":
-            pct = d.get("_percent_str", "").strip()
-            progress(f"Baixando o vídeo… {pct}")
+            frac = download_fraction(d)
+            progress(f"Baixando o vídeo… {frac:.0%}" if frac is not None else "Baixando o vídeo…", frac)
+        elif d.get("status") == "finished" and download_fraction(d) in (None, 1.0):
+            progress("Juntando imagem e som do vídeo…", 1.0)
 
     opts = {
         "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",

@@ -7,6 +7,7 @@ Glossary format (one per line, in the creator's page):
 """
 import re
 
+from . import speech
 from .languages import default_cps, names
 
 # ---------------------------------------------------------------- glossary
@@ -57,19 +58,21 @@ def slots(segments):
     return out
 
 
-def fit(text, slot, cps):
-    """Same rule as the UI (app.js fitOf): estimated spoken time vs. the slot."""
+def fit(text, slot, cps, lang=None):
+    """Same rule as the UI (app.js fitOf): spoken time (app/speech.py) vs. the slot.
+    A short line is fine (the voice ends a bit earlier); only a very short one is flagged, because
+    it may have left something out. Lines are never padded to fill the time."""
     text = (text or "").strip()
     if not text:
         return {"status": "vazio", "label": "sem tradução"}
-    est = len(text) / cps
+    est = speech.seconds(text, lang, cps)
     label = f"~{est:.1f}s de {slot['ideal']:.1f}s (máx {slot['max']:.1f}s)"
     if est > slot["max"]:
         return {"status": "vermelho", "label": label + " — longa: encurte ou corte o vídeo"}
     if est > slot["ideal"] * 1.1:
         return {"status": "amarelo", "label": label + " — invade a pausa"}
-    if est < slot["ideal"] * 0.65:
-        return {"status": "amarelo", "label": label + " — curta: dá para alongar"}
+    if est < slot["ideal"] * 0.5:
+        return {"status": "amarelo", "label": label + " — bem curta: confira se não faltou nada"}
     return {"status": "verde", "label": label}
 
 

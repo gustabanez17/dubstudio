@@ -5,6 +5,7 @@ pywebview
 faster-whisper
 python-docx
 keyring
+anthropic
 numpy
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*

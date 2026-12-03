@@ -25,20 +25,36 @@ Abra o arquivo e siga o instalador (não precisa ser administrador). Depois, o p
 
 No Premiere: **Arquivo → Importar** o `.xml`, importe também o `.srt` e arraste para a timeline. Depois é soltar cada áudio do ElevenLabs no início do marcador correspondente.
 
-### Tradução (grátis)
+### Tradução
 Em Configurações → *Tradução adaptada*:
-- **Gemini** (recomendado): chave grátis em aistudio.google.com/apikey. É o que adapta gírias e tempo.
+- **Gemini** (recomendado, grátis): chave em aistudio.google.com/apikey. É o que adapta gírias e tempo.
+- **Claude** (pago, por uso): chave em console.anthropic.com. Precisa do instalador novo (biblioteca `anthropic`); quem só recebeu a atualização automática vê um aviso pedindo para reinstalar.
 - **Ollama**: modelo rodando no próprio PC, offline (ollama.com; ex.: `ollama pull qwen2.5:7b`).
 - **Google Tradutor**: sem chave, mas literal. É o que o app usa se nada estiver configurado.
+
+Como a adaptação funciona:
+1. **Guia do vídeo**: antes de traduzir, o motor lê o roteiro inteiro e monta um guia (resumo, tom, termos e nomes que não se traduzem). Fica guardado e só é refeito quando o roteiro muda.
+2. **Tradução com o roteiro todo à vista**: cada lote recebe o roteiro completo (o Ollama recebe uma janela em volta do lote), as frases já traduzidas e o guia.
+3. **Várias versões, o código escolhe**: o motor devolve 2 ou 3 versões de cada frase, da mais completa à mais curta. O app mede o tempo falado (números e símbolos contam como falados, ex.: "2026" = "twenty twenty-six") e fica com a mais longa que cabe. Frase curta não é esticada.
+4. **Encurtar só o que não coube**: até 2 rodadas pedindo versões mais curtas.
+5. **Checagem de estrutura**: frase que vier faltando é pedida de novo (até 3 vezes); nada some calado.
+6. **Revisão cruzada** (*Revisão cruzada* em Configurações): outro motor confere sentido, tom e termos. No automático, quem traduziu com Gemini é revisado pelo Claude e vice-versa, se as duas chaves estiverem salvas. Frase reprovada é refeita com o motivo e revisada de novo.
+
+O que não ficou bom aparece como **⚠ para conferir** no parágrafo (com o motivo), e some quando ele é editado.
 ## Leads (grátis)
 
 Busca até 10 canais brasileiros por dia (YouTube Data API, gratuita) e descarta:
 - quem já tem faixa de áudio em outro idioma (checa os 4 últimos vídeos);
 - canais de react, cortes, dark e afins (lista de palavras editável em Configurações).
 
+Cada lead e cada youtuber aparece com a foto do canal ao lado do nome. A foto vem da própria página do canal (sem gastar cota). Se o youtuber não tiver link do canal salvo, ela vem do canal do vídeo mais recente dele.
+
 Ordena por tamanho e por conteúdo de jogos, pega o e-mail da descrição e monta o e-mail a partir do modelo (`{canal}`, `{video}`, `{remetente}`). O envio é pelo Gmail dela, com o portfólio anexado.
 
+Quando o canal não põe o e-mail na descrição mas tem um **e-mail comercial escondido** (o YouTube só mostra depois do "Não sou um robô"), o lead avisa com 🔒 e traz o botão **Abrir aba Sobre**. O app só detecta que o e-mail existe: quem revela é você, à mão, e cola em **Enviar e-mail**. A nota do lead aparece num círculo verde (60 ou mais) ou laranja (abaixo de 60).
+
 ### Configuração
+Tudo fica no botão **⚙** ao lado de **Buscar leads agora**, em três passos (conectar contas, quais canais procurar e o e-mail que vai), com o passo a passo de cada chave e um botão **Testar chave**.
 - **YouTube Data API v3**: console.cloud.google.com → criar projeto → ativar "YouTube Data API v3" → *Credenciais → Criar chave de API*.
 - **Gmail**: ative a verificação em 2 etapas e crie uma senha de app em myaccount.google.com/apppasswords.
 
@@ -53,6 +69,29 @@ python -m venv .venv
 ```
 
 Precisa do FFmpeg no PATH (`winget install Gyan.FFmpeg`).
+
+**Tema:** escuro, claro ou igual ao Windows, pelo botão sol/lua da barra lateral ou em *Configurações → Aparência* (salvo por conta).
+
+### Janela em Rust (Tauri)
+
+A pasta `shell/` tem uma janela nativa em Rust ([Tauri 2](https://tauri.app)) que pode substituir o pywebview. O trabalho pesado continua em Python, que vira um "motor" sem janela:
+
+- a janela em Rust inicia `dubstudio.py --backend` escondido;
+- o motor serve a interface (`ui/`) e a API em `127.0.0.1`, protegidas por um código que só a janela recebe (`app/server.py`);
+- `ui/bridge.js` recria o `window.pywebview.api` por cima disso, então o `app.js` é o mesmo nas duas janelas;
+- seleção de arquivos e reinício passam do motor para a janela pelo stdin/stdout;
+- ao fechar a janela, o motor fecha junto. O log do motor fica em `%APPDATA%\DubStudio\logs\motor.log`.
+
+Para rodar a partir do código, precisa de Rust e das ferramentas de C++ do Visual Studio:
+
+```powershell
+winget install Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+$env:DUBSTUDIO_PYTHON = "$PWD\.venv\Scripts\python.exe"
+cd shell; cargo run -- --no-update
+```
+
+`.\build.ps1 -Tauri` gera `dist\dubstudio\dubstudio.exe` (a janela em Rust), com o motor em `dist\dubstudio\backend\`. O `.\build.ps1` sem `-Tauri` continua gerando o app com pywebview.
 
 ### Testes
 

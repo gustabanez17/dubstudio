@@ -7,3 +7,6 @@ bin/
 *.spec
 *.log
 .env
+shell/target/
+shell/gen/
+videos/

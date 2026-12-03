@@ -50,8 +50,9 @@ def _load_model(progress):
     raise RuntimeError(f"Não foi possível carregar o Whisper: {last}")
 
 
-def transcribe(video_path: str, work_dir: Path, progress=lambda m: None):
-    """Return (paragraphs [{id, start, end, text}], words [(start, end, word)]) in Portuguese."""
+def transcribe(video_path: str, work_dir: Path, progress=lambda m, frac=None: None):
+    """Return (paragraphs [{id, start, end, text}], words [(start, end, word)]) in Portuguese.
+    progress(message, fraction 0..1 or None)."""
     wav = str(work_dir / "audio_16k.wav")
     progress("Extraindo áudio do vídeo…")
     media.extract_audio_16k(video_path, wav)
@@ -63,7 +64,8 @@ def transcribe(video_path: str, work_dir: Path, progress=lambda m: None):
                                     condition_on_previous_text=False)
     words = []
     for seg in segs_iter:
-        progress(f"Transcrevendo… {seg.end / max(total, 1) * 100:.0f}%")
+        frac = min(1.0, seg.end / max(total, 1))
+        progress(f"Transcrevendo… {frac:.0%}", frac)
         for w in seg.words or []:
             words.append((round(w.start, 3), round(w.end, 3), w.word))
     return group_words(words), words

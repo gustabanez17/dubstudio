@@ -170,7 +170,7 @@
       export: async () => { throw new Error("Demo: os arquivos são gerados só no app instalado."); },
       open_path: async () => true, open_url: async (u) => { window.open(u); return true; },
       pick_files: async () => [],
-      list_leads: async () => clone(db.leads),
+      list_leads: async () => clone(db.leads), channel_avatar: async () => "", check_hidden_email: async () => false, test_youtube_key: async () => true,
       find_leads: async () => { throw new Error("Demo: a busca de leads precisa da chave do YouTube no app instalado."); },
       update_lead: async (id, f) => { Object.assign(db.leads.find((l) => l.id === id), f); return true; },
       send_lead_email: async () => { throw new Error("Demo: o envio pelo Gmail funciona só no app instalado."); },

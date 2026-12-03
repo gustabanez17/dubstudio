@@ -1,4 +1,4 @@
-﻿"""Methods exposed to the web UI as window.pywebview.api.*
+"""Methods exposed to the web UI as window.pywebview.api.*
 
 Long jobs run in a background thread; progress and completion are pushed to the page with
 window.evaluate_js -> window.onTask(taskId, kind, payload). Partial translations are pushed with
@@ -12,21 +12,72 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import uuid
 import webbrowser
 from datetime import date
 from pathlib import Path
 
-import webview
-
-from . import align, auth, config, db, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
+from . import align, auth, avatars, config, db, errors, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
 from .languages import default_cps, names
 from .version import VERSION
 
 
 def _safe(name):
     return re.sub(r"[^\w\- ]", "_", name)[:60].strip() or "video"
+
+
+class Prep:
+    """Progress of preparing one video (download -> transcription -> translation) as one percentage for the UI.
+
+    Each stage gets a share of the bar; within a stage, `progress(message, frac)` moves it (frac 0..1, or None
+    when the step has no measure, e.g. loading the Whisper model). The translation reports "n/total" in its
+    messages, which is read here so translator.py keeps its one-argument progress."""
+    WEIGHTS = {"download": 30, "transcribe": 50, "translate": 20}
+    LABELS = {"download": "Baixando o vídeo", "transcribe": "Transcrevendo o áudio",
+              "translate": "Adaptando a tradução"}
+
+    def __init__(self, stages, push, now=None):
+        self._now = now or time.monotonic
+        total = sum(self.WEIGHTS[s] for s in stages) or 1
+        self.span, acc = {}, 0.0
+        for s in stages:
+            self.span[s] = (acc, self.WEIGHTS[s] / total * 100)
+            acc += self.WEIGHTS[s] / total * 100
+        self.stages, self.push, self._sent, self._part = list(stages), push, 0.0, (0, 1)
+        self.state = {"stage": "", "label": "Na fila", "step": 0, "steps": len(stages), "pct": 0,
+                      "detail": "", "waiting": True, "error": ""}
+
+    def stage(self, name, part=(0, 1)):
+        """Start a stage (part = (i, n): the i-th of n languages inside the translation stage)."""
+        self._part = part
+        start, width = self.span.get(name, (self.state["pct"], 0))
+        self.state.update(stage=name, label=self.LABELS[name], step=self.stages.index(name) + 1 if name in self.stages else 0,
+                          detail="", waiting=True, pct=max(self.state["pct"], round(start + width * part[0] / part[1])))
+        self._send(force=True)
+
+    def __call__(self, msg, frac=None):
+        if frac is None and self.state["stage"] == "translate":
+            m = re.search(r"(\d+)/(\d+)", msg)
+            frac = int(m[1]) / max(1, int(m[2])) if m else None
+        if frac is not None:
+            start, width = self.span.get(self.state["stage"], (0, 0))
+            i, n = self._part
+            pct = round(start + width * (i + max(0.0, min(1.0, frac))) / n)
+            self.state["pct"] = max(self.state["pct"], min(99, pct))
+        self.state.update(detail=msg, waiting=frac is None)
+        self._send()
+
+    def fail(self, message):
+        self.state.update(stage="erro", label="Não deu para preparar o vídeo", error=message, waiting=False)
+        self._send(force=True)
+
+    def _send(self, force=False):
+        t = self._now()
+        if force or t - self._sent >= 0.25:  # evaluate_js is slow: at most 4 updates a second
+            self._sent = t
+            self.push(dict(self.state))
 
 
 def _set_clipboard(text: str):
@@ -57,18 +108,30 @@ def _set_clipboard(text: str):
 
 class Api:
     def __init__(self):
-        self._window = None
+        self._window = None  # pywebview window, or server.Shell when the Rust (Tauri) window hosts the page
+        self._out = None  # server mode: sends a push to the page as JSON instead of running JS in it
         self._lock = threading.RLock()  # serialises read-modify-write of a job (UI edits vs. translation thread)
+        self._avatar_tried = set()  # (table, id) already looked up this run, found or not
+        self._prep = {}  # job id -> Prep.state of the videos being prepared now (gone when it finishes or fails)
 
     # ---------------- infra ----------------
     def _js(self, code):
+        """Run code in the page. A failure there (e.g. a screen that is no longer open) is only logged: it must
+        never stop the download, transcription or translation that is reporting to the page."""
         if self._window:
-            self._window.evaluate_js(code)
+            try:
+                self._window.evaluate_js(code)
+            except Exception:  # noqa: BLE001 - webview.errors.JavascriptException and window already closed
+                traceback.print_exc()
 
     def _push(self, task, kind, payload):
+        if self._out:
+            return self._out({"type": "task", "args": [task, kind, payload]})
         self._js(f"window.onTask({json.dumps(task)}, {json.dumps(kind)}, {json.dumps(payload, ensure_ascii=False, default=str)})")
 
     def _emit(self, name, *args):
+        if self._out:
+            return self._out({"type": "event", "args": [name, *args]})
         self._js(f"window.onEvent && window.onEvent({json.dumps(name)}, ...{json.dumps(list(args), ensure_ascii=False)})")
 
     def _bg(self, fn, *args):
@@ -76,11 +139,11 @@ class Api:
 
         def runner():
             try:
-                result = fn(*args, progress=lambda m: self._push(task, "progress", m))
+                result = fn(*args, progress=lambda m, frac=None: self._push(task, "progress", m))
                 self._push(task, "done", result)
             except Exception as e:  # noqa: BLE001 - surface every failure in the UI
                 traceback.print_exc()
-                self._push(task, "error", str(e))
+                self._push(task, "error", errors.friendly(e))
 
         threading.Thread(target=runner, daemon=True).start()
         return task
@@ -103,6 +166,10 @@ class Api:
             "docx": ("Roteiro (*.docx;*.txt)",),
             "any": ("Todos os arquivos (*.*)",),
         }[kind]
+        if hasattr(self._window, "pick_files"):  # Rust window
+            return self._window.pick_files(types, multiple)
+        import webview
+
         res = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=multiple, file_types=types)
         return list(res or [])
 
@@ -185,6 +252,9 @@ class Api:
 
     def restart(self):
         """Reopen the app (loads the update just installed) and close this window."""
+        if hasattr(self._window, "restart"):  # Rust window: it relaunches itself and this backend
+            self._window.restart()
+            return True
         args = [sys.executable] + (sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv)
         subprocess.Popen(args, close_fds=True)  # noqa: S603 - relaunches this same program
         threading.Timer(0.3, lambda: self._window.destroy()).start()
@@ -193,6 +263,29 @@ class Api:
     # ---------------- creators ----------------
     def list_creators(self):
         return db.list_creators()
+
+    def channel_avatar(self, kind, row_id):
+        """Look up and keep the channel photo of a YouTuber (kind "creator") or lead ("lead"). '' if not found.
+
+        Asked by the Youtubers and Leads screens for rows that have no photo yet; each row is tried once per run."""
+        table = {"creator": "creators", "lead": "leads"}[kind]
+        key = (table, row_id)
+        if key in self._avatar_tried:
+            return ""
+        self._avatar_tried.add(key)
+        row = db.get_creator(row_id) if table == "creators" else next((r for r in db.list_leads() if r["id"] == row_id), None)
+        if not row:
+            return ""
+        if table == "creators":  # no channel link saved: the channel of their latest YouTube video
+            videos = [j["source_url"] for j in db.list_jobs() if j.get("creator_id") == row_id
+                      and avatars.is_video(j.get("source_url") or "")]
+            link = row.get("channel_url") or (videos[0] if videos else "")
+        else:
+            link = row.get("url") or row.get("channel_id")
+        url = avatars.find(link)
+        if url:
+            db.set_avatar(table, row_id, url)
+        return url
 
     def save_creator(self, data):
         old = db.get_creator(data["id"]) if data.get("id") else None
@@ -209,10 +302,14 @@ class Api:
 
     # ---------------- jobs ----------------
     def list_jobs(self):
-        return db.list_jobs()
+        jobs = db.list_jobs()
+        for j in jobs:
+            j["prep"] = self._prep.get(j["id"])  # None: not being prepared in this session
+        return jobs
 
     def get_job(self, jid):
         job = db.get_job(jid)
+        job["prep"] = self._prep.get(jid)
         job["slots"] = script_tools.slots(job["segments"])
         job["engine"] = translator.engine_label()
         return job
@@ -228,7 +325,7 @@ class Api:
         creator = db.get_creator(creator_id) or {}
         segs, _ = script_tools.apply_glossary(segs, creator.get("glossary", ""))
         db.update_job(jid, segments=segs, translations={lang: {} for lang in languages},
-                      status="na fila", parts_done={}, tr_src={})
+                      status="na fila", parts_done={}, tr_src={}, tr_notes={}, bible={})
         return jid
 
     def attach_source(self, jid, source):
@@ -238,16 +335,58 @@ class Api:
             db.update_job(jid, source_url=source, video_path="")
         else:
             db.update_job(jid, video_path=source)
+        (self._job_dir(db.get_job(jid)) / "words.json").unlink(missing_ok=True)  # the new video is transcribed again
         return True
 
+    def _transcribed(self, job):
+        """Already transcribed and fitted to the time (a retry after a failed translation skips it)."""
+        segs = job["segments"]
+        return bool(segs) and all(s.get("start") is not None for s in segs) and \
+            (self._job_dir(job) / "words.json").exists()
+
     def process_job(self, jid):
-        """Download (link) -> transcribe -> fit her script to the video's timing -> adapt every language."""
+        """Download (link) -> transcribe -> fit her script to the video's timing -> adapt every language.
+
+        Progress goes to the page as onEvent("prep", jid, Prep.state) and is in list_jobs/get_job as "prep".
+        A failure is kept on the job (status "falhou" + error), so it still shows after the app is reopened."""
+        if jid in self._prep:
+            raise RuntimeError("Esse vídeo já está sendo preparado.")
+        job = db.get_job(jid)
+        download = bool(job["source_url"] and not job["video_path"])
+        stages = (["download"] if download else []) + \
+            (["transcribe"] if (download or job["video_path"]) and not self._transcribed(job) else []) + ["translate"]
+
+        def push(state):
+            self._prep[jid] = state
+            self._emit("prep", jid, state)
+
+        prep = Prep(stages, push)
+        db.update_job(jid, error="")
+        push(dict(prep.state))
+
         def work(progress):
+            def report(msg, frac=None):
+                prep(msg, frac)
+                progress(msg)
+            try:
+                res = steps(report)
+            except Exception as e:
+                msg = errors.friendly(e)
+                db.update_job(jid, status="falhou", error=msg)
+                prep.fail(msg)
+                self._prep.pop(jid, None)
+                raise
+            self._prep.pop(jid, None)
+            self._emit("prep", jid, None)
+            return res
+
+        def steps(progress):
             job = db.get_job(jid)
             creator = db.get_creator(job["creator_id"]) or {}
             d = self._job_dir(job)
-            if job["source_url"] and not job["video_path"]:
+            if "download" in stages:
                 db.update_job(jid, status="baixando vídeo")
+                prep.stage("download")
                 r = media.download_video(job["source_url"], d, progress)
                 fields = {"video_path": r["path"]}
                 if job["title"] == "Vídeo do YouTube":
@@ -255,8 +394,9 @@ class Api:
                 db.update_job(jid, **fields)
                 job = db.get_job(jid)
             fixes = 0
-            if job["video_path"]:
+            if "transcribe" in stages:
                 db.update_job(jid, status="transcrevendo")
+                prep.stage("transcribe")
                 paras, words = transcribe.transcribe(job["video_path"], d, progress)
                 (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
                 with self._lock:
@@ -271,13 +411,20 @@ class Api:
             job = db.get_job(jid)
             if not job["segments"]:
                 raise RuntimeError("Nada para traduzir: cole o roteiro ou informe o vídeo.")
-            warn = ""
-            for lang in job["translations"]:
+            warns = []
+            langs = list(job["translations"])
+            for i, lang in enumerate(langs):
                 db.update_job(jid, status="traduzindo")
+                prep.stage("translate", (i, len(langs)))
                 try:
-                    self._translate(jid, lang, None, False, progress)
+                    r = self._translate(jid, lang, None, False, progress)
+                    if r["issues"]:
+                        warns.append(f"{names().get(lang, lang)}: {r['issues']} parágrafo(s) com aviso (⚠ na tela)")
+                    if r["warning"]:
+                        warns.append(r["warning"])
                 except Exception as e:  # noqa: BLE001 - the script is ready even if translation failed
-                    warn = f"Tradução não concluída: {e}"
+                    warns.append(f"Tradução para {names().get(lang, lang)} não concluída: {errors.friendly(e)}")
+            warn = " · ".join(warns)
             db.update_job(jid, status="em revisão")
             return {"paragraphs": len(job["segments"]), "glossary_fixes": fixes, "warning": warn}
         return self._bg(work)
@@ -291,8 +438,10 @@ class Api:
             tr = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in job["translations"].items()}
             src = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in job["tr_src"].items()}
             done = {k: v for k, v in job["parts_done"].items() if k.split(":")[-1] in alive}
-            db.update_job(jid, segments=segs, translations=tr, tr_src=src, parts_done=done)
-        return {"segments": segs, "slots": script_tools.slots(segs), "translations": tr, "tr_src": src, "parts_done": done}
+            notes = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in job["tr_notes"].items()}
+            db.update_job(jid, segments=segs, translations=tr, tr_src=src, parts_done=done, tr_notes=notes)
+        return {"segments": segs, "slots": script_tools.slots(segs), "translations": tr, "tr_src": src,
+                "parts_done": done, "tr_notes": notes}
 
     def apply_glossary(self, jid):
         with self._lock:
@@ -322,20 +471,41 @@ class Api:
             pt = {str(s["id"]): s["text"] for s in job["segments"]}
             job["translations"].setdefault(lang, {}).update({str(k): v for k, v in texts.items()})
             src = job["tr_src"].setdefault(lang, {})
+            notes = job["tr_notes"].setdefault(lang, {})
             for k in texts:
                 if str(k) in pt:
                     src[str(k)] = pt[str(k)]
-            db.update_job(jid, translations=job["translations"], tr_src=job["tr_src"])
+                notes.pop(str(k), None)  # she took care of it
+            db.update_job(jid, translations=job["translations"], tr_src=job["tr_src"], tr_notes=job["tr_notes"])
         return True
 
     def remove_language(self, jid, lang):
         with self._lock:
             job = db.get_job(jid)
-            job["translations"].pop(lang, None)
-            job["tr_src"].pop(lang, None)
+            for col in ("translations", "tr_src", "tr_notes", "bible"):
+                job[col].pop(lang, None)
             done = {k: v for k, v in job["parts_done"].items() if not k.startswith(lang + ":")}
-            db.update_job(jid, translations=job["translations"], tr_src=job["tr_src"], parts_done=done)
+            db.update_job(jid, translations=job["translations"], tr_src=job["tr_src"], tr_notes=job["tr_notes"],
+                          bible=job["bible"], parts_done=done)
         return True
+
+    def _bible(self, jid, job, lang, creator, script, progress):
+        """Video guide for this language, made once per script version (translator.build_bible)."""
+        engine = translator.engine_name()
+        if engine not in translator.ENGINES:
+            return {}
+        key = translator.bible_key(script, lang, creator, engine)
+        cached = job["bible"].get(lang) or {}
+        if cached.get("key") == key:
+            return cached.get("data") or {}
+        progress(f"Preparando o guia do vídeo para {names().get(lang, lang)} (termos, gírias e tom)…")
+        data = translator.build_bible(script, lang, creator, engine)
+        if data:
+            with self._lock:
+                j = db.get_job(jid)
+                j["bible"][lang] = {"key": key, "data": data}
+                db.update_job(jid, bible=j["bible"])
+        return data
 
     def _translate(self, jid, lang, ids, force, progress):
         job = db.get_job(jid)
@@ -345,7 +515,7 @@ class Api:
         tr = job["translations"].get(lang, {})
         src = job["tr_src"].get(lang, {})
         want = set(ids) if ids is not None else None
-        items, context = [], []
+        items, context = [], {}
         for s in job["segments"]:
             k = str(s["id"])
             if want is not None:
@@ -355,13 +525,14 @@ class Api:
                                  and not (tr.get(k, "").strip() and src.get(k) == s["text"]))
             if pick and s["text"].strip():
                 slot = sl[s["id"]]
-                items.append({"id": s["id"], "text": s["text"], "seconds": slot["ideal"],
-                              "chars": max(4, round(slot["ideal"] * cps)), "max": max(6, round(slot["max"] * cps))})
-            elif not items and tr.get(k, "").strip():
-                context.append({"pt": s["text"], "tr": tr[k]})
+                items.append({"id": s["id"], "text": s["text"], "ideal": slot["ideal"], "max": slot["max"]})
+            elif tr.get(k, "").strip() and src.get(k) == s["text"]:
+                context[k] = tr[k]  # up-to-date translations: the model keeps them consistent
         if not items:
-            return 0
+            return {"count": 0, "issues": 0, "warning": ""}
         used = {str(i["id"]): i["text"] for i in items}
+        script = [{"id": s["id"], "text": s["text"]} for s in job["segments"] if s["text"].strip()]
+        bible = self._bible(jid, job, lang, creator, script, progress)
 
         def on_chunk(chunk):
             with self._lock:
@@ -375,13 +546,22 @@ class Api:
                 db.update_job(jid, translations=j["translations"], tr_src=j["tr_src"])
             self._emit("translated", jid, lang, chunk, {k: used[k] for k in chunk})
 
-        translator.adapt(items, lang, creator, context, progress, on_chunk)
-        return len(items)
+        res = translator.adapt(items, lang, creator, context, progress, on_chunk, script=script, bible=bible, cps=cps)
+        with self._lock:  # what still needs her eye: shown as ⚠ under each paragraph
+            j = db.get_job(jid)
+            if lang in j["translations"]:
+                notes = j["tr_notes"].setdefault(lang, {})
+                for k in used:
+                    notes.pop(k, None)
+                notes.update(res["issues"])
+                db.update_job(jid, tr_notes=j["tr_notes"])
+        self._emit("notes", jid, lang, res["issues"], list(used))
+        return {"count": len(items), "issues": len(res["issues"]), "warning": res["warning"]}
 
     def translate(self, jid, lang, ids=None, force=False):
         """Adapt paragraphs to `lang`. ids=None: every paragraph without an up-to-date translation
         (or all of them with force=True), skipping the ones she marked as done."""
-        return self._bg(lambda progress: {"count": self._translate(jid, lang, ids, force, progress)})
+        return self._bg(lambda progress: self._translate(jid, lang, ids, force, progress))
 
     def export(self, jid, lang, kind):
         """kind: srt | txt | docx | premiere.  lang None = Portuguese script."""
@@ -403,7 +583,7 @@ class Api:
         elif kind == "premiere":
             sl = script_tools.slots(job["segments"])
             cps = script_tools.cps_for(creator, lang)
-            fits = {s["id"]: script_tools.fit(texts.get(str(s["id"]), ""), sl[s["id"]], cps) for s in job["segments"]}
+            fits = {s["id"]: script_tools.fit(texts.get(str(s["id"]), ""), sl[s["id"]], cps, lang) for s in job["segments"]}
             path = premiere.export(job, lang, lang_name, texts, fits, str(d / f"{base}_{lang}_premiere.xml"))
             script_tools.export_srt(job["segments"], texts, str(d / f"{base}_{lang}.srt"))
         else:
@@ -420,6 +600,20 @@ class Api:
 
     def find_leads(self):
         return self._bg(lambda progress: leads.find_daily(progress))
+
+    def test_youtube_key(self):
+        """Lead settings' "Testar chave": one cheap call (1 unit of the 10,000 free daily). Raises the friendly reason."""
+        leads._yt("channels", part="id", forHandle="@YouTube")
+        return True
+
+    def check_hidden_email(self, lid):
+        """For a lead without e-mail in the description: does YouTube hide one behind "Não sou um robô"? Kept on the lead."""
+        lead = next((r for r in db.list_leads() if r["id"] == lid), None)
+        if not lead or lead.get("email") or lead.get("email_hidden") is not None:
+            return bool(lead and lead.get("email_hidden"))
+        hidden = leads.has_hidden_email(lead.get("url") or f"https://www.youtube.com/channel/{lead['channel_id']}")
+        db.set_email_hidden(lid, hidden)
+        return hidden
 
     def update_lead(self, lid, fields):
         allowed = {"status", "email", "email_draft_subject", "email_draft_body", "notes"}

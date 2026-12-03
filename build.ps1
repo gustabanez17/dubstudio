@@ -1,7 +1,9 @@
 ﻿# Builds dist\dubstudio\dubstudio.exe (folder app: copy the whole folder to her PC).
 # Run from a SHORT path (e.g. C:\dubstudio) - Windows' 260-char limit breaks the CUDA DLLs otherwise.
 # .\build.ps1 -Installer  also makes dist\Dubstudio-Setup.exe (one file for people to download; needs Inno Setup 6)
-param([switch]$Installer)
+# .\build.ps1 -Tauri      Rust window (shell\, needs Rust + C++ build tools) with the Python engine in backend\:
+#                         dist\dubstudio\dubstudio.exe (Rust) + dist\dubstudio\backend\dubstudio-backend.exe
+param([switch]$Installer, [switch]$Tauri)
 $ErrorActionPreference = "Stop"
 if (-not (Test-Path .venv)) { python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt }
 
@@ -10,7 +12,10 @@ foreach ($exe in "ffmpeg", "ffprobe") {
     if (-not (Test-Path "bin\$exe.exe")) { Copy-Item (Get-Command $exe).Source "bin\$exe.exe" }
 }
 
-.\.venv\Scripts\pyinstaller --noconfirm --clean --windowed --name dubstudio --icon ui\img\icon.ico `
+# Tauri: the engine is a console program (its stdin/stdout talk to the Rust window, which hides the console)
+$pyName = if ($Tauri) { "dubstudio-backend" } else { "dubstudio" }
+$pyMode = if ($Tauri) { "--console" } else { "--windowed" }
+.\.venv\Scripts\pyinstaller --noconfirm --clean $pyMode --name $pyName --icon ui\img\icon.ico `
     --add-data "ui;ui" --add-data "bin;bin" `
     --collect-all faster_whisper --collect-all ctranslate2 `
     --collect-binaries nvidia.cublas --collect-binaries nvidia.cudnn `
@@ -20,6 +25,15 @@ foreach ($exe in "ffmpeg", "ffprobe") {
     --hidden-import statistics --hidden-import dataclasses --hidden-import email.mime.multipart --hidden-import email.mime.application `
     dubstudio.py
 
+if ($Tauri) {
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Instale o Rust: winget install Rustlang.Rustup" }
+    Push-Location shell; cargo build --release; $ok = $LASTEXITCODE; Pop-Location
+    if ($ok) { throw "A janela em Rust não compilou." }
+    Remove-Item -Recurse -Force dist\dubstudio -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force dist\dubstudio | Out-Null
+    Move-Item dist\dubstudio-backend dist\dubstudio\backend
+    Copy-Item shell	argetelease\dubstudio.exe dist\dubstudio\dubstudio.exe
+}
 Write-Host "Pronto: dist\dubstudio\dubstudio.exe"
 
 if ($Installer) {

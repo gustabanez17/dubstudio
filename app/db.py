@@ -61,7 +61,11 @@ CREATE TABLE IF NOT EXISTS rejected_channels (
 MIGRATIONS = [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_done", "TEXT DEFAULT '{}'"),
               ("creators", "cps", "TEXT DEFAULT '{}'"),
               ("jobs", "tr_src", "TEXT DEFAULT '{}'"), ("jobs", "source_url", "TEXT DEFAULT ''"),
-              ("jobs", "done_at", "TEXT DEFAULT ''")]
+              ("jobs", "done_at", "TEXT DEFAULT ''"),
+              ("jobs", "bible", "TEXT DEFAULT '{}'"), ("jobs", "tr_notes", "TEXT DEFAULT '{}'"),
+              ("jobs", "error", "TEXT DEFAULT ''"),  # why the last preparation failed (status "falhou")
+              ("creators", "avatar", "TEXT DEFAULT ''"), ("leads", "avatar", "TEXT DEFAULT ''"),  # channel photo URL
+              ("leads", "email_hidden", "INTEGER")]  # 1: business e-mail behind YouTube's "não sou um robô"; NULL: not checked  # why the last preparation failed (status "falhou")
 
 _conn = None
 _conn_path = None
@@ -94,7 +98,10 @@ def close():
         _conn = _conn_path = None
 
 
-JSON_COLS = {"segments": "[]", "dubs": "{}", "translations": "{}", "parts_done": "{}", "languages": "[]", "cps": "{}", "tr_src": "{}"}
+# bible: {lang: {"key": hash of script+creator, "data": video guide}} (translator.build_bible)
+# tr_notes: {lang: {"<id>": what still needs her attention after the translation (timing, review)}}
+JSON_COLS = {"segments": "[]", "dubs": "{}", "translations": "{}", "parts_done": "{}", "languages": "[]", "cps": "{}",
+             "tr_src": "{}", "bible": "{}", "tr_notes": "{}"}
 
 
 def now():
@@ -137,8 +144,9 @@ def save_creator(data: dict):
     vals = (data["name"], data.get("channel_url", ""), json.dumps(data.get("languages", [])),
             data.get("glossary", ""), data.get("style_notes", ""), json.dumps(data.get("cps", {})))
     if data.get("id"):
-        x("UPDATE creators SET name=?, channel_url=?, languages=?, glossary=?, style_notes=?, cps=? WHERE id=?",
-          (*vals, data["id"]))
+        x("UPDATE creators SET name=?, channel_url=?, languages=?, glossary=?, style_notes=?, cps=?, "
+          "avatar=CASE WHEN channel_url=? THEN avatar ELSE '' END WHERE id=?",  # new link: look the photo up again
+          (*vals, data.get("channel_url", ""), data["id"]))
         return data["id"]
     return x("""INSERT INTO creators (name, channel_url, languages, glossary, style_notes, cps, created_at)
                 VALUES (?,?,?,?,?,?,?)""", (*vals, now()))
@@ -148,6 +156,16 @@ def set_creator_cps(cid, lang, cps):
     c = get_creator(cid)
     c["cps"][lang] = cps
     x("UPDATE creators SET cps=? WHERE id=?", (json.dumps(c["cps"]), cid))
+
+
+def set_email_hidden(lead_id, hidden: bool):
+    x("UPDATE leads SET email_hidden=? WHERE id=?", (int(hidden), lead_id))
+
+
+def set_avatar(table, row_id, url):
+    if table not in ("creators", "leads"):
+        raise ValueError(table)
+    x(f"UPDATE {table} SET avatar=? WHERE id=?", (url, row_id))
 
 
 def delete_creator(cid):
@@ -181,7 +199,7 @@ def _sync_done_at(jid):
 
 def list_jobs():
     rows = q("""SELECT j.id, j.title, j.status, j.created_at, j.updated_at, j.done_at, j.creator_id, j.video_path,
-                       j.translations, j.segments, j.parts_done, c.name AS creator
+                       j.source_url, j.error, j.translations, j.segments, j.parts_done, c.name AS creator
                 FROM jobs j LEFT JOIN creators c ON c.id=j.creator_id ORDER BY j.updated_at DESC""")
     out = []
     for r in rows:
@@ -239,11 +257,12 @@ def known_channel(channel_id):
 
 def add_lead(d: dict):
     return x("""INSERT OR IGNORE INTO leads (channel_id, title, handle, url, subscribers, country, category, email,
-                reason, score, email_draft_subject, email_draft_body, found_on)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                reason, score, email_draft_subject, email_draft_body, found_on, avatar, email_hidden)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
              (d["channel_id"], d["title"], d.get("handle", ""), d["url"], d.get("subscribers", 0), d.get("country", ""),
               d.get("category", ""), d.get("email", ""), d.get("reason", ""), d.get("score", 0),
-              d.get("email_draft_subject", ""), d.get("email_draft_body", ""), now()[:10]))
+              d.get("email_draft_subject", ""), d.get("email_draft_body", ""), now()[:10], d.get("avatar", ""),
+              None if d.get("email_hidden") is None else int(d["email_hidden"])))
 
 
 def reject_channel(channel_id, reason):

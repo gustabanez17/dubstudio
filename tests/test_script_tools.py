@@ -41,10 +41,16 @@ SLOT = {"ideal": 2.0, "max": 2.5}
     (30, "verde"),       # 2.0 s at 15 cps
     (34, "amarelo"),     # 2.27 s: goes into the pause
     (40, "vermelho"),    # 2.67 s: longer than the max
-    (15, "amarelo"),     # 1.0 s: too short
+    (16, "verde"),       # 1.07 s: short is fine, never padded
+    (14, "amarelo"),     # 0.93 s: under half the time, something may be missing
 ])
 def test_fit(chars, status):
-    assert st.fit("x" * chars, SLOT, 15.0)["status"] == status
+    assert st.fit("x" * chars, SLOT, 15.0, "en")["status"] == status
+
+
+def test_fit_counts_numbers_as_spoken():
+    assert st.fit("x" * 20, SLOT, 15.0, "en")["status"] == "verde"
+    assert st.fit("x" * 20 + " 2026", SLOT, 15.0, "en")["status"] == "amarelo"  # +17 spoken characters
 
 
 def test_cps_for_prefers_creator_calibration():

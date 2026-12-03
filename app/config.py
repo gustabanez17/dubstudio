@@ -41,16 +41,21 @@ def _service():
     return f"{APP_NAME}:{PROFILE}" if PROFILE else APP_NAME
 
 
-SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key"]
+SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key", "anthropic_api_key"]
 
 DEFAULT_SETTINGS = {
     "whisper_model": "large-v3",
     "whisper_device": "auto",          # auto | cuda | cpu
-    "translate_engine": "auto",        # auto | gemini | ollama | google
+    "translate_engine": "auto",        # auto | gemini | claude | ollama | google
+    "review_engine": "auto",           # auto (another company's model when it has a key) | gemini | claude | ollama | off
     "gemini_model": "gemini-2.5-flash",
+    "claude_model": "claude-opus-5-5",
+    "claude_effort": "high",           # low | medium | high | xhigh | max
     "ollama_url": "http://localhost:11434",
     "ollama_model": "qwen2.5:7b",
     "auto_translate": True,            # re-adapt a paragraph shortly after the Portuguese changes
+    "theme": "dark",                   # dark | light | system (follows Windows)
+    "highlight_color": "#facc15",      # marker on the paragraphs already voiced (Texto total / Parágrafos)
     "gmail_address": "",
     "sender_name": "",
     "portfolio_files": [],

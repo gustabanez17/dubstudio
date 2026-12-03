@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "A janela só mostra a página; tudo o mais passa pelo motor em Python, não pela ponte do Tauri.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

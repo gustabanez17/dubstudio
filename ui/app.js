@@ -5,6 +5,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (t) => { const m = Math.floor(t / 60), s = (t % 60).toFixed(1).padStart(4, "0"); return `${String(m).padStart(2, "0")}:${s}`; };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 let api, LANGS = {}, DEFAULT_CPS = {}, SETTINGS = {};
+// set by the open video screen (Texto total / Parágrafos); reset by go() when it closes
+let refreshTranslations = () => {}, repaintMarks = () => {};
 const state = { view: "videos", jobId: null, lang: null, layout: "total", hideDone: false, leadFilter: "novo" };
 
 // ---------- background tasks ----------
@@ -34,7 +36,7 @@ function toast(msg, err = false) {
   const el = $("#toast"); el.textContent = msg; el.className = "toast" + (err ? " err" : "");
   clearTimeout(el._t); el._t = setTimeout(() => el.classList.add("hidden"), err ? 9000 : 3500);
 }
-function modal(html) { $("#modal-card").innerHTML = html; $("#modal").classList.remove("hidden"); }
+function modal(html) { $("#modal-card").className = "modal-card"; $("#modal-card").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
@@ -78,19 +80,24 @@ new MutationObserver(() => $$("select:not(.dd-native)").forEach(enhanceSelect)).
 $$("nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.view, b.dataset.view === "videos" ? { jobId: null } : {})));
 function go(view, opts = {}) {
   Object.assign(state, { view }, opts);
+  // the previous video screen is gone: translations that keep arriving only update the data, not old elements
+  refreshTranslations = () => {}; repaintMarks = () => {};
+  $("#hl-pop")?.remove();
   $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   ({ videos: state.jobId ? viewJob : viewVideos, creators: viewCreators, leads: viewLeads, settings: viewSettings })[view]();
 }
 
-// ---------- timing (same rule as script_tools.fit in Python) ----------
-function fitOf(text, slot, cps) {
+// ---------- timing (same rule as script_tools.fit in Python; spokenLength comes from speech.js) ----------
+// A short line is fine (the voice just ends earlier): it is never padded. Only a very short one is flagged,
+// because it may have left something out.
+function fitOf(text, slot, cps, lang) {
   text = (text || "").trim();
   if (!text) return { status: "vazio", est: 0, label: "sem tradução" };
-  const est = text.length / cps;
+  const est = spokenLength(text, lang) / cps;
   let status = "verde", hint = "cabe no tempo";
   if (est > slot.max) { status = "vermelho"; hint = "longa: encurte ou corte o vídeo"; }
   else if (est > slot.ideal * 1.1) { status = "amarelo"; hint = "invade a pausa seguinte"; }
-  else if (est < slot.ideal * 0.65) { status = "amarelo"; hint = "curta: dá para alongar"; }
+  else if (est < slot.ideal * 0.5) { status = "amarelo"; hint = "bem curta: confira se não faltou nada"; }
   return { status, est, label: `~${est.toFixed(1)}s de ${slot.ideal.toFixed(1)}s · ${hint}` };
 }
 const STATUS_COLOR = { verde: "var(--green)", amarelo: "var(--yellow)", vermelho: "var(--red)", vazio: "var(--line)" };
@@ -149,7 +156,9 @@ async function viewVideos() {
   const creatorName = (creators.find((c) => String(c.id) === state.vidCreator) || {}).name;
   const statusCell = (j) => {
     const l = lightOf(j);
-    if (!l) return `<span class="pill">⏳ ${esc(j.status)}</span>`;
+    if (j.prep) return `<div data-prep="${j.id}" data-size="compact">${prepHtml(j.prep, true)}</div>`;
+    if (j.status === "falhou") return `<span class="pill err" title="${esc(j.error || "")}">⚠ Falhou · abra para tentar de novo</span>`;
+    if (!l) return `<span class="pill" title="O app foi fechado antes de terminar. Abra o vídeo para continuar.">⏸ Preparo parado</span>`;
     return `<span class="light l-${l}">${LIGHTS[l].icon ? `<b>${LIGHTS[l].icon}</b>` : "<i></i>"}${LIGHTS[l].label}</span>`;
   };
   const langsCell = (j) => Object.entries(j.done || {}).map(([l, n]) => {
@@ -230,6 +239,42 @@ function newJobModal(creators) {
   };
 }
 
+// ---------- preparing a video (download -> transcription -> translation): one bar with the percentage ----------
+// p = Prep.state from Python: {stage, label, step, steps, pct, detail, waiting, error}
+function prepHtml(p, compact = false) {
+  const bar = `<div class="pbar ${p.waiting ? "wait" : ""}"><i style="width:${p.pct}%"></i></div>`;
+  if (compact) return `<div class="prep-mini" title="${esc(p.detail || p.label)}">${bar}<b>${p.pct}%</b><span>${esc(p.label)}</span></div>`;
+  return `<div class="prep-head"><h3>${esc(p.label)}…</h3>${p.steps > 1 && p.step ? `<span class="muted small">etapa ${p.step} de ${p.steps}</span>` : ""}<b class="prep-pct">${p.pct}%</b></div>
+    ${bar}<p class="small muted prep-detail">${esc(p.detail || "Começando…")}</p>
+    <p class="small muted">Pode usar o resto do app enquanto isso.</p>`;
+}
+const QUEUED = { stage: "", label: "Na fila", step: 0, steps: 0, pct: 0, detail: "", waiting: true };
+function prepBlock() {
+  const p = JOB.prep || (RUNNING[JOB.id] ? QUEUED : null);
+  if (p) return `<div class="card prep-card" data-prep="${JOB.id}">${prepHtml(p)}</div>`;
+  if (JOB.status !== "falhou") return "";
+  return `<div class="card prep-card fail"><h3>⚠ Não deu para preparar o vídeo</h3><p>${esc(JOB.error || "Erro desconhecido.")}</p>
+    <div class="row"><button class="btn primary" data-retry>Tentar de novo</button><button class="btn" data-swap>Trocar o vídeo</button></div></div>`;
+}
+function bindPrep() {
+  $$("[data-retry]").forEach((b) => (b.onclick = () => { startProcessing(JOB.id); viewJob(); }));
+  $$("[data-swap]").forEach((b) => (b.onclick = addVideoModal));
+}
+function paintPrep() {
+  if (!JOB.segments.length) return renderProcessing();
+  const slot = $("#prep-slot"); if (slot) { slot.innerHTML = prepBlock(); bindPrep(); }
+}
+function onPrep(jid, st) {
+  if (st && st.stage !== "erro") {
+    const els = $$(`[data-prep="${jid}"]`);
+    els.forEach((el) => (el.innerHTML = prepHtml(st, el.dataset.size === "compact")));
+    if (!els.length && JOB && JOB.id === jid && state.view === "videos" && state.jobId === jid) { JOB.prep = st; paintPrep(); }
+    return;
+  }
+  // finished or failed: the video page is redrawn by startProcessing; the list needs its status column again
+  if (state.view === "videos" && !state.jobId) viewVideos();
+}
+
 const RUNNING = {};
 function startProcessing(id) {
   RUNNING[id] = true;
@@ -257,6 +302,7 @@ async function viewJob() {
       <p class="sub">${esc(CREATOR.name)} · <span class="pill">${esc(JOB.status)}</span> · ${n} parágrafos ·
         ${JOB.video_path ? "🎬 com vídeo" : JOB.source_url ? "🎬 vídeo na fila" : `📄 só roteiro <a href="#" id="add-video">+ adicionar vídeo</a>`}</p></div>
       <button class="btn danger small" id="del-job">Excluir</button></div>
+    <div id="prep-slot">${n ? prepBlock() : ""}</div>
     <div class="modes">
       ${langs.map((l) => `<button data-lang="${l}" class="${state.lang === l ? "active" : ""}">${esc(LANGS[l] || l)} <span class="muted">${doneOf(l)}/${n} prontos</span></button>`).join("")}
       <button id="add-lang">+ Idioma</button>
@@ -268,18 +314,20 @@ async function viewJob() {
   $$("[data-lang]").forEach((b) => (b.onclick = () => { state.lang = b.dataset.lang; viewJob(); }));
   $("#add-lang").onclick = addLanguageModal;
   if ($("#add-video")) $("#add-video").onclick = (e) => { e.preventDefault(); addVideoModal(); };
+  bindPrep();
   if (!n) return renderProcessing();
   if (state.lang === "export") return renderExport();
   renderWork();
 }
 
 function renderProcessing() {
-  const running = RUNNING[JOB.id];
-  $("#work").innerHTML = `<div class="card empty"><h2>${running ? "Preparando o vídeo…" : "Vídeo na fila"}</h2>
-    <p>${running ? "Baixando, transcrevendo e adaptando a tradução. Acompanhe no canto inferior esquerdo; pode usar o resto do app enquanto isso." : "O preparo não terminou (o app pode ter sido fechado)."}</p>
-    ${running ? "" : `<button class="btn primary" id="go-proc">Preparar agora</button>`}
+  const block = prepBlock();
+  if (block) { $("#work").innerHTML = block; return bindPrep(); }
+  $("#work").innerHTML = `<div class="card empty"><h2>Preparo parado</h2>
+    <p>O app foi fechado antes de terminar de baixar e transcrever este vídeo.</p>
+    <button class="btn primary" id="go-proc">Continuar agora</button>
     <p class="small muted" style="margin-top:12px">Na 1ª vez o app baixa o modelo de transcrição (~3 GB).</p></div>`;
-  if ($("#go-proc")) $("#go-proc").onclick = () => { startProcessing(JOB.id); renderProcessing(); };
+  $("#go-proc").onclick = () => { startProcessing(JOB.id); renderProcessing(); };
 }
 
 function addVideoModal() {
@@ -315,14 +363,102 @@ const seg = (id) => JOB.segments.find((s) => s.id === +id);
 const trOf = (lang) => (JOB.translations[lang] ||= {});
 const isDone = (lang, id) => !!JOB.parts_done[`${lang}:${id}`];
 const isStale = (lang, id) => { const t = (trOf(lang)[id] || "").trim(); return !!t && (JOB.tr_src[lang] || {})[id] !== seg(id).text; };
+const notesOf = (lang) => ((JOB.tr_notes ||= {})[lang] ||= {});
+const clearNote = (lang, id) => { delete notesOf(lang)[id]; };
 const cpsOf = (lang) => +(CREATOR.cps?.[lang] || DEFAULT_CPS[lang] || 14);
 const needs = (lang) => JOB.segments.filter((s) => s.text.trim() && !isDone(lang, s.id) && (!(trOf(lang)[s.id] || "").trim() || isStale(lang, s.id))).map((s) => s.id);
 const PLACEHOLDER = "(traduzindo…)";
+
+// ---------- "Traduzido + voz gerada": counts and the marker on the paragraphs already voiced ----------
+async function setDone(lang, id, on) {
+  JOB.parts_done = await call("set_part_done", JOB.id, `${lang}:${id}`, on);
+  paintDoneCounts(lang);
+  repaintMarks();
+}
+function paintDoneCounts(lang) {
+  const n = JOB.segments.length, d = JOB.segments.filter((s) => isDone(lang, s.id)).length;
+  const tab = $(`.modes [data-lang="${lang}"] .muted`); if (tab) tab.textContent = `${d}/${n} prontos`;
+  const pill = $("#done-pill"); if (pill) pill.textContent = `✓ ${d}/${n} com voz`;
+}
+const HL_COLORS = { Amarelo: "#facc15", Verde: "#34d399", Rosa: "#f472b6", Azul: "#60a5fa", Laranja: "#fb923c", Roxo: "#a78bfa" };
+// ---------- tema claro / escuro ----------
+const THEMES = [["dark", "Escuro"], ["light", "Claro"], ["system", "Igual ao Windows"]];
+const SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`;
+const MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>`;
+const lightQuery = matchMedia("(prefers-color-scheme: light)");
+function themeMode() { return (SETTINGS && SETTINGS.theme) || localStorage.getItem("dub_theme") || "dark"; }
+function applyTheme() {
+  const mode = themeMode(), shown = mode === "system" ? (lightQuery.matches ? "light" : "dark") : mode;
+  localStorage.setItem("dub_theme", mode);
+  document.documentElement.dataset.theme = shown;
+  const b = $("#theme-btn");
+  if (b) b.innerHTML = shown === "light" ? `${MOON}<span>Tema escuro</span>` : `${SUN}<span>Tema claro</span>`;
+}
+lightQuery.addEventListener("change", () => { if (themeMode() === "system") applyTheme(); });
+$("#theme-btn").onclick = toggleTheme;
+applyTheme();
+async function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  const loaded = "theme" in SETTINGS;  // before login the choice lives only in this PC's browser storage
+  localStorage.setItem("dub_theme", next);
+  if (loaded) SETTINGS.theme = next;
+  applyTheme();
+  if (loaded) await call("save_settings", { theme: next }, {});
+  if (state.view === "settings" && $("[data-k=theme]")) viewSettings();
+}
+
+function applyHighlight() { document.documentElement.style.setProperty("--hl", SETTINGS.highlight_color || HL_COLORS.Amarelo); }
+function highlightPicker() {
+  $("#hl-pop")?.remove();
+  const btn = $("#hl-pick"), r = btn.getBoundingClientRect(), cur = SETTINGS.highlight_color || HL_COLORS.Amarelo;
+  const pop = document.createElement("div");
+  pop.id = "hl-pop"; pop.className = "hl-pop";
+  pop.style.left = r.left + "px"; pop.style.top = r.bottom + 6 + "px";
+  pop.innerHTML = `<div class="small muted">Cor do marca-texto dos parágrafos com voz</div>
+    <div class="hl-swatches">${Object.entries(HL_COLORS).map(([n, c]) => `<button class="${c === cur ? "on" : ""}" data-hl="${c}" title="${n}" style="background:${c}"></button>`).join("")}
+    <label class="hl-custom" title="Outra cor"><input type="color" value="${esc(cur)}">+</label></div>`;
+  document.body.appendChild(pop);
+  const pick = async (c) => {
+    SETTINGS.highlight_color = c; applyHighlight();
+    $$("[data-hl]", pop).forEach((b) => b.classList.toggle("on", b.dataset.hl === c));
+    await call("save_settings", { highlight_color: c }, {});
+  };
+  $$("[data-hl]", pop).forEach((b) => (b.onclick = () => { pick(b.dataset.hl); pop.remove(); }));
+  $("input", pop).oninput = (e) => document.documentElement.style.setProperty("--hl", e.target.value);  // preview
+  $("input", pop).onchange = (e) => pick(e.target.value);
+  setTimeout(() => document.addEventListener("click", function off(e) {
+    if (pop.contains(e.target)) return;
+    pop.remove(); applyHighlight(); document.removeEventListener("click", off);
+  }), 0);
+}
+// A textarea cannot color part of its text: a copy of the text sits behind it (transparent), with <mark> on
+// the paragraphs already voiced. Returns paint(), to call when the text or the marks change.
+function highlighter(ta, isOn) {
+  const back = document.createElement("div");
+  back.className = "hl-back"; back.setAttribute("aria-hidden", "true");
+  ta.parentNode.insertBefore(back, ta);
+  const cs = getComputedStyle(ta);
+  for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "textIndent",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"]) back.style[p] = cs[p];
+  const paint = () => {
+    let i = -1;
+    back.innerHTML = ta.value.split(/(\n+)/).map((t) => (!t.trim() ? esc(t) : (++i, isOn(i) ? `<mark>${esc(t)}</mark>` : esc(t)))).join("") + "\n ";
+    back.scrollTop = ta.scrollTop;
+  };
+  ta.addEventListener("input", paint);
+  ta.addEventListener("scroll", () => { back.scrollTop = ta.scrollTop; });
+  paint();
+  return paint;
+}
 
 function translateIds(lang, ids, force = false) {
   if (busy[lang]) { busy[lang] = "again"; return; }
   busy[lang] = true; paintBusy();
   runTask(call("translate", JOB.id, lang, ids, force), `Adaptando para ${LANGS[lang]}…`)
+    .then((r) => {
+      const msg = [r?.issues ? `${r.issues} parágrafo(s) com aviso ⚠ para conferir.` : "", r?.warning || ""].filter(Boolean).join(" ");
+      if (msg) toast(msg, !!r.warning);
+    })
     .catch(() => {})
     .finally(() => {
       const again = busy[lang] === "again"; delete busy[lang]; paintBusy();
@@ -342,12 +478,20 @@ function paintBusy() {
 
 // pushed by Python while a translation runs
 window.onEvent = (name, jid, lang, chunk, used) => {
-  if (name !== "translated" || !JOB || JOB.id !== jid) return;
-  Object.assign(trOf(lang), chunk);
-  Object.assign((JOB.tr_src[lang] ||= {}), used);
-  if (lang === state.lang) refreshTranslations(Object.keys(chunk));
+  if (name === "prep") return onPrep(jid, lang);  // here the 3rd argument is the progress state
+  if (!JOB || JOB.id !== jid) return;
+  // the data is kept up to date; the screen only when this video's tab for that language is open
+  const shown = state.view === "videos" && state.jobId === jid && state.lang === lang && !!$("#area");
+  if (name === "translated") {
+    Object.assign(trOf(lang), chunk);
+    Object.assign((JOB.tr_src[lang] ||= {}), used);
+    if (shown) refreshTranslations(Object.keys(chunk));
+  } else if (name === "notes") {  // chunk = {id: reason} still to check; used = ids that were translated
+    used.forEach((id) => clearNote(lang, id));
+    Object.assign(notesOf(lang), chunk);
+    if (shown) { refreshTranslations(used.map(String)); const tb = $(".toolbar"); if (tb) { tb.outerHTML = workToolbar(lang); bindToolbar(lang); paintBusy(); } }
+  }
 };
-let refreshTranslations = () => {};
 
 async function saveScript(texts) {
   const r = await call("save_script", JOB.id, texts);
@@ -359,13 +503,16 @@ async function saveScript(texts) {
 }
 
 function workToolbar(lang) {
-  const all = JOB.segments.map((s) => fitOf(trOf(lang)[s.id], JOB.slots[s.id], cpsOf(lang)).status);
+  const all = JOB.segments.map((s) => fitOf(trOf(lang)[s.id], JOB.slots[s.id], cpsOf(lang), lang).status);
   const c = (st) => all.filter((x) => x === st).length;
   const done = JOB.segments.filter((s) => isDone(lang, s.id)).length;
+  const warns = JOB.segments.filter((s) => notesOf(lang)[s.id]).length;
   return `<div class="toolbar">
     <div class="seg"><button data-layout="total" class="${state.layout === "total" ? "active" : ""}">Texto total</button><button data-layout="paras" class="${state.layout === "paras" ? "active" : ""}">Parágrafos</button></div>
     <span class="pill st-verde">🟢 ${c("verde")}</span><span class="pill st-amarelo">🟡 ${c("amarelo")}</span><span class="pill st-vermelho">🔴 ${c("vermelho")}</span>
-    <span class="pill">✓ ${done}/${JOB.segments.length} com voz</span>
+    ${warns ? `<span class="pill st-amarelo" title="Parágrafos que a tradução não conseguiu deixar certos: veja o ⚠ em cada um">⚠ ${warns} para conferir</span>` : ""}
+    <span class="pill" id="done-pill">✓ ${done}/${JOB.segments.length} com voz</span>
+    <button class="btn small hl-btn" id="hl-pick" title="Cor do marca-texto dos parágrafos com voz"><i></i>Marca-texto</button>
     <span class="small muted" style="margin-left:8px">Ritmo da voz</span><input id="cps" type="number" step="0.5" min="3" max="30" value="${cpsOf(lang)}" style="width:70px" title="caracteres por segundo"><a href="#" id="cps-help" class="muted small">?</a>
     <span style="margin-left:auto"></span>
     <button class="btn small" id="readapt">↻ Readaptar</button>
@@ -377,12 +524,14 @@ function workToolbar(lang) {
 
 function bindToolbar(lang) {
   $$("[data-layout]").forEach((b) => (b.onclick = () => { state.layout = b.dataset.layout; renderWork(); }));
+  $("#hl-pick").onclick = (e) => { e.stopPropagation(); if ($("#hl-pop")) $("#hl-pop").remove(); else highlightPicker(); };
   $("#cps").onchange = async (e) => {
     const v = +e.target.value; if (!(v > 0)) return;
     await call("set_cps", CREATOR.id, lang, v); CREATOR.cps = { ...(CREATOR.cps || {}), [lang]: v }; renderWork();
   };
   $("#cps-help").onclick = (e) => { e.preventDefault(); modal(`<h2>Ritmo da voz</h2>
     <p>O app calcula quantos caracteres cabem em cada parágrafo pelo ritmo da voz (caracteres por segundo), e a tradução é adaptada para esse tamanho.</p>
+    <p class="small muted">Números e símbolos contam como são falados (“2026” conta como “twenty twenty-six”). A IA nunca encompride uma fala para encher o tempo: se sobrar, a voz só termina antes.</p>
     <ol><li>Gere no ElevenLabs um parágrafo traduzido mais longo.</li><li>Divida os caracteres pelos segundos do áudio (ex.: 150 ÷ 9,6 = 15,6).</li><li>Coloque aqui. Fica salvo para ${esc(CREATOR.name)} neste idioma.</li></ol>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">Entendi</button></div>`); };
   $("#readapt").onclick = () => {
@@ -401,11 +550,12 @@ function bindToolbar(lang) {
 
 function fitHtml(lang, id) {
   const s = seg(id), slot = JOB.slots[id], cps = cpsOf(lang), t = trOf(lang)[id] || "";
-  const f = fitOf(t, slot, cps), scale = Math.max(slot.max, f.est) || 1;
-  const chars = t.trim().length, target = Math.round(slot.ideal * cps);
+  const f = fitOf(t, slot, cps, lang), scale = Math.max(slot.max, f.est) || 1;
+  const chars = spokenLength(t, lang), target = Math.round(slot.ideal * cps), note = notesOf(lang)[id];
   return { status: f.status, html: `<div class="bar wide"><i style="width:${Math.min(100, (f.est / scale) * 100)}%;background:${STATUS_COLOR[f.status]}"></i><b style="left:${(slot.ideal / scale) * 100}%"></b></div>
-    <span class="${f.status === "vermelho" ? "txt-red" : f.status === "amarelo" ? "txt-yellow" : "muted"}">${chars}/${target} car. · ${esc(f.label)}${slot.estimated ? " · sem vídeo: tempo estimado" : ""}</span>
-    ${isStale(lang, id) ? `<span class="stale"> · ⚠ português mudou${isDone(lang, id) ? " (marcado como pronto: não readapta sozinho)" : ""}</span>` : ""}` };
+    <span class="${f.status === "vermelho" ? "txt-red" : f.status === "amarelo" ? "txt-yellow" : "muted"}" title="caracteres falados (números e símbolos contam como são ditos)">${chars}/${target} car. · ${esc(f.label)}${slot.estimated ? " · sem vídeo: tempo estimado" : ""}</span>
+    ${isStale(lang, id) ? `<span class="stale"> · ⚠ português mudou${isDone(lang, id) ? " (marcado como pronto: não readapta sozinho)" : ""}</span>` : ""}
+    ${note ? `<div class="txt-yellow small">⚠ ${esc(note)}</div>` : ""}` };
 }
 
 function renderWork() {
@@ -415,6 +565,7 @@ function renderWork() {
     return;
   }
   state.layout ||= "total";
+  repaintMarks = () => {};  // Texto total sets it; in Parágrafos the row itself shows the marker
   $("#work").innerHTML = workToolbar(lang) + `<div id="area"></div>`;
   bindToolbar(lang);
   (state.layout === "total" ? renderTotal : renderParas)(lang);
@@ -428,12 +579,15 @@ function renderTotal(lang) {
   const rightText = () => JOB.segments.map((s) => (trOf(lang)[s.id] || "").trim() || PLACEHOLDER).join("\n\n");
   $("#area").innerHTML = `<div class="split">
       <div class="pane"><div class="pane-head">Português <span class="muted small">roteiro completo · um parágrafo por bloco</span></div>
-        <textarea class="big" id="pt-all" spellcheck="true">${esc(JOB.segments.map((s) => s.text).join("\n\n"))}</textarea></div>
+        <div class="hl-wrap"><textarea class="big" id="pt-all" spellcheck="true">${esc(JOB.segments.map((s) => s.text).join("\n\n"))}</textarea></div></div>
       <div class="pane"><div class="pane-head">${esc(name)} <span class="muted small">adaptado ao tempo</span><span class="tr-status" id="tr-status"></span></div>
-        <textarea class="big" id="tr-all" spellcheck="false">${esc(rightText())}</textarea></div>
+        <div class="hl-wrap"><textarea class="big" id="tr-all" spellcheck="false">${esc(rightText())}</textarea></div></div>
     </div>
     <div class="infobar" id="info"></div>`;
   const L = $("#pt-all"), R = $("#tr-all");
+  const voiced = (i) => !!JOB.segments[i] && isDone(lang, JOB.segments[i].id);  // i-th paragraph of the text
+  const markL = highlighter(L, voiced), markR = highlighter(R, voiced);
+  repaintMarks = () => { markL(); markR(); };
   // keep both sides at the same relative scroll
   let syncing = false;
   const sync = (a, b) => a.addEventListener("scroll", () => {
@@ -448,14 +602,14 @@ function renderTotal(lang) {
   };
   let cur = 0;
   const info = () => {
-    const s = JOB.segments[Math.max(0, Math.min(cur, JOB.segments.length - 1))]; if (!s) return;
+    const s = JOB.segments[Math.max(0, Math.min(cur, JOB.segments.length - 1))]; if (!s || !$("#info")) return;
     const f = fitHtml(lang, s.id);
     $("#info").innerHTML = `<b>Parágrafo ${JOB.segments.indexOf(s) + 1} de ${JOB.segments.length}</b>
       ${s.start != null ? `<button class="play" id="info-play" title="Ouvir o original (Alt+P)">▶</button> ${fmt(s.start)} · ${(s.end - s.start).toFixed(1)}s` : `<span class="muted">sem vídeo</span>`}
       <span style="flex:1;min-width:220px">${f.html}</span>
       <label class="checkline"><input type="checkbox" id="info-done" ${isDone(lang, s.id) ? "checked" : ""}> Traduzido + voz gerada</label>`;
     if ($("#info-play")) $("#info-play").onclick = () => playRange(s.start, s.end);
-    $("#info-done").onchange = async (e) => { JOB.parts_done = await call("set_part_done", JOB.id, `${lang}:${s.id}`, e.target.checked); };
+    $("#info-done").onchange = (e) => setDone(lang, s.id, e.target.checked);
   };
   const track = (ta) => () => { cur = paraAt(ta); info(); };
   ["click", "keyup"].forEach((ev) => { L.addEventListener(ev, track(L)); R.addEventListener(ev, track(R)); });
@@ -465,6 +619,7 @@ function renderTotal(lang) {
     const texts = L.value.split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const structural = await saveScript(texts);
     if (structural && document.activeElement !== R) R.value = rightText();
+    repaintMarks();
     info();
   }, 1000));
   R.addEventListener("input", debounce(async () => {
@@ -477,13 +632,13 @@ function renderTotal(lang) {
     JOB.segments.forEach((s, i) => { const t = parts[i] === PLACEHOLDER ? "" : parts[i]; if (t !== (trOf(lang)[s.id] || "")) changed[s.id] = t; });
     if (!Object.keys(changed).length) return;
     Object.assign(trOf(lang), changed);
-    Object.keys(changed).forEach((id) => ((JOB.tr_src[lang] ||= {})[id] = seg(id).text));
+    Object.keys(changed).forEach((id) => { (JOB.tr_src[lang] ||= {})[id] = seg(id).text; clearNote(lang, id); });
     await call("save_translations", JOB.id, lang, changed);
     info();
   }, 800));
-  R.addEventListener("blur", () => { if (R._pending) { R.value = rightText(); R._pending = false; } });
+  R.addEventListener("blur", () => { if (R._pending) { R.value = rightText(); R._pending = false; markR(); } });
   L.addEventListener("keydown", (e) => { if (e.altKey && (e.key === "p" || e.key === "P")) { e.preventDefault(); $("#info-play")?.click(); } });
-  refreshTranslations = () => { if (document.activeElement === R) R._pending = true; else R.value = rightText(); info(); };
+  refreshTranslations = () => { if (document.activeElement === R) R._pending = true; else { R.value = rightText(); markR(); } info(); };
 }
 
 // ---------- Parágrafos ----------
@@ -527,13 +682,13 @@ function renderParas(lang) {
   $$("[data-tr]").forEach((t) => {
     const id = t.dataset.tr;
     t.addEventListener("input", () => {
-      trOf(lang)[id] = t.value; (JOB.tr_src[lang] ||= {})[id] = seg(id).text; paint(id);
+      trOf(lang)[id] = t.value; (JOB.tr_src[lang] ||= {})[id] = seg(id).text; clearNote(lang, id); paint(id);
       (trSave[id] ||= debounce(() => call("save_translations", JOB.id, lang, { [id]: trOf(lang)[id] }), 600))();
     });
     t.addEventListener("keydown", (e) => keyNav(e, t, "[data-tr]", +id));
   });
   $$("[data-done]").forEach((c) => (c.onchange = async () => {
-    JOB.parts_done = await call("set_part_done", JOB.id, `${lang}:${c.dataset.done}`, c.checked);
+    await setDone(lang, c.dataset.done, c.checked);
     if (state.hideDone && c.checked) { renderParas(lang); paintBusy(); }
     else { c.closest(".prow").classList.toggle("is-done", c.checked); paint(c.dataset.done); }
   }));
@@ -588,16 +743,32 @@ function renderExport() {
 // =====================================================================
 // CRIADORES
 // =====================================================================
+// ---------- channel photo (Youtubers and Leads) ----------
+const avImg = (url) => `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">`;
+function channelAvatar(row, kind) {
+  const initial = esc(((row.title || row.name || "?").trim()[0] || "?").toUpperCase());
+  return `<span class="ch-av" data-av="${kind}:${row.id}">${row.avatar ? avImg(row.avatar) : ""}<i>${initial}</i></span>`;
+}
+async function fillAvatars(rows, kind) {  // rows without a photo yet: looked up one by one, in the background
+  for (const r of rows.filter((r) => !r.avatar)) {
+    let url = "";
+    try { url = await api.channel_avatar(kind, r.id); } catch { /* offline: the initial stays */ }
+    const el = $(`.ch-av[data-av="${kind}:${r.id}"]`);
+    if (url && el && !el.querySelector("img")) { r.avatar = url; el.insertAdjacentHTML("afterbegin", avImg(url)); }
+  }
+}
+
 async function viewCreators(editId) {
   const creators = await call("list_creators");
   $("#main").innerHTML = `
     <div class="row spread"><div><h1>Youtubers</h1><p class="sub">Cada youtuber atendido: idiomas, glossário (correções automáticas e termos) e estilo. O glossário corrige a transcrição e orienta a tradução adaptada; o estilo define o tom.</p></div>
     <button class="btn primary" id="new-c">+ Novo youtuber</button></div>
-    <div class="grid2"><div class="card">${creators.length ? `<table>${creators.map((c) => `<tr class="clickable" data-id="${c.id}"><td><b>${esc(c.name)}</b><div class="muted small">${c.languages.map((l) => esc(LANGS[l] || l)).join(", ") || "sem idiomas"}</div></td></tr>`).join("")}</table>` : `<div class="empty">Nenhum criador.</div>`}</div>
+    <div class="grid2"><div class="card">${creators.length ? `<table>${creators.map((c) => `<tr class="clickable" data-id="${c.id}"><td><b>${esc(c.name)}</b><div class="muted small">${c.languages.map((l) => esc(LANGS[l] || l)).join(", ") || "sem idiomas"}</div></td><td class="c-av">${channelAvatar(c, "creator")}</td></tr>`).join("")}</table>` : `<div class="empty">Nenhum criador.</div>`}</div>
     <div class="card" id="c-form"><div class="muted">Selecione ou cadastre um youtuber.</div></div></div>`;
   $("#new-c").onclick = () => creatorForm({ name: "", languages: ["en", "es"], glossary: "", style_notes: "" });
   $$("tr[data-id]").forEach((tr) => (tr.onclick = () => creatorForm(creators.find((c) => c.id === +tr.dataset.id))));
   if (editId) creatorForm(creators.find((c) => c.id === editId));
+  fillAvatars(creators, "creator");
 }
 
 function creatorForm(c) {
@@ -624,18 +795,23 @@ function creatorForm(c) {
 // LEADS
 // =====================================================================
 async function viewLeads() {
-  const all = await call("list_leads", null);
+  const [all, conf] = await Promise.all([call("list_leads", null), call("get_settings")]);
+  const start = conf.secrets.youtube_api_key ? "" : `<div class="card leads-start"><div style="flex:1"><b>Comece aqui</b>
+    <div class="muted small">Para o app achar canais, conecte o YouTube uma vez (grátis, uns 5 minutos, com passo a passo).</div></div>
+    <button class="btn primary" id="leads-start">⚙ Configurar agora</button></div>`;
   const f = state.leadFilter;
   const leads = all.filter((l) => f === "todos" || l.status === f);
   const count = (s) => all.filter((l) => l.status === s).length;
   $("#main").innerHTML = `
     <div class="row spread"><div><h1>Leads</h1><p class="sub">Canais brasileiros com áudio só em português (até ${SETTINGS.leads_per_day} por dia, sem repetir). Busca automática ao abrir o app, 1× por dia.</p></div>
-    <button class="btn primary" id="find">🔎 Buscar leads agora</button></div>
+    <div class="row" style="flex-wrap:nowrap"><button class="btn primary" id="find">🔎 Buscar leads agora</button>
+      <button class="btn gear-btn" id="leads-set" title="Configurar a busca de leads (YouTube, Gmail, canais e e-mail)" aria-label="Configurar a busca de leads">⚙</button></div></div>
+    ${start}
     <div class="tabs">${["novo", "enviado", "respondeu", "cliente", "descartado", "todos"].map((s) => `<button data-f="${s}" class="${s === f ? "active" : ""}">${s}${s !== "todos" ? ` (${count(s)})` : ""}</button>`).join("")}</div>
     ${leads.length ? leads.map((l) => `<div class="card lead">
-      <div><a data-url="${esc(l.url)}">${esc(l.title)}</a> <span class="pill">${(l.subscribers || 0).toLocaleString("pt-BR")} inscritos</span> <span class="pill">${esc(l.category)}</span> <span class="pill">nota ${l.score}</span>
+      <div class="lead-main">${channelAvatar(l, "lead")}<div><a data-url="${esc(l.url)}">${esc(l.title)}</a> <span class="pill" title="${(l.subscribers || 0).toLocaleString("pt-BR")} inscritos">${subsShort(l.subscribers)} inscritos</span> <span class="pill">${esc(l.category)}</span> <span class="score ${l.score >= 60 ? "good" : "low"}" title="Nota do lead (0 a 100): ${l.score >= 60 ? "60 ou mais" : "abaixo de 60"}">${l.score}</span>
         <div class="small" style="margin-top:6px">${esc(l.reason)}</div>
-        <div class="small muted" style="margin-top:4px">${l.email ? "✉️ " + esc(l.email) : "Sem e-mail na descrição: veja a aba Sobre do canal ou o Instagram."} · achado em ${esc(l.found_on)}${l.contacted_on ? " · contatado em " + esc(l.contacted_on) : ""}</div></div>
+        <div class="small muted" style="margin-top:4px"><span data-mailinfo="${l.id}">${leadMailInfo(l)}</span> · achado em ${esc(l.found_on)}${l.contacted_on ? " · contatado em " + esc(l.contacted_on) : ""}</div></div></div>
       <div class="row" style="align-items:flex-start"><button class="btn small primary" data-mail="${l.id}">Enviar e-mail</button>
         <select data-status="${l.id}" style="width:auto">${["novo", "enviado", "respondeu", "cliente", "descartado"].map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>`).join("")
       : `<div class="card empty">Nenhum lead aqui. ${f === "novo" ? "Clique em “Buscar leads agora”." : ""}</div>`}`;
@@ -643,7 +819,181 @@ async function viewLeads() {
   $$("[data-url]").forEach((a) => (a.onclick = () => call("open_url", a.dataset.url)));
   $$("[data-status]").forEach((s) => (s.onchange = async () => { await call("update_lead", +s.dataset.status, { status: s.value }); viewLeads(); }));
   $$("[data-mail]").forEach((b) => (b.onclick = () => mailModal(all.find((l) => l.id === +b.dataset.mail))));
+  fillAvatars(leads, "lead").then(() => checkHiddenEmails(leads));
+  $$(".lead").forEach((card) => card.addEventListener("click", (e) => {  // the cards are new on every render
+    const a = e.target.closest("[data-about]");
+    if (a) call("open_url", a.dataset.about.replace(/\/+$/, "") + "/about");
+  }));
+  $("#leads-set").onclick = () => leadsSettings();
+  if ($("#leads-start")) $("#leads-start").onclick = () => leadsSettings();
   $("#find").onclick = () => runTask(call("find_leads"), "Procurando canais…").then((r) => { toast(r.message); state.leadFilter = "novo"; viewLeads(); }).catch(() => {});
+}
+
+// ---------- Leads: ⚙ settings, in three plain steps (for people with little technical knowledge) ----------
+const SUBS_PRESETS = [[10000, "10 mil"], [50000, "50 mil"], [100000, "100 mil"], [250000, "250 mil"], [500000, "500 mil"], [1000000, "1 milhão"]];
+
+function chipEditor(el, list, placeholder) {  // tags you add with Enter and remove with ×
+  const paint = () => {
+    el.innerHTML = `${list.map((w, i) => `<span class="chip-tag">${esc(w)}<button type="button" data-rm="${i}" title="Remover">×</button></span>`).join("")}
+      <input class="chip-input" placeholder="${esc(placeholder)}">`;
+    const inp = el.querySelector(".chip-input");
+    inp.onkeydown = (e) => {
+      if ((e.key === "Enter" || e.key === ",") && inp.value.trim()) {
+        e.preventDefault();
+        const v = inp.value.trim().replace(/,$/, "");
+        if (!list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+        paint(); el.querySelector(".chip-input").focus();
+      } else if (e.key === "Backspace" && !inp.value && list.length) { list.pop(); paint(); el.querySelector(".chip-input").focus(); }
+    };
+    inp.onblur = () => { if (inp.value.trim()) { list.push(inp.value.trim()); paint(); } };
+  };
+  el.onclick = (e) => {
+    if (e.target.dataset.rm !== undefined) { list.splice(+e.target.dataset.rm, 1); paint(); }
+    else if (e.target === el) el.querySelector(".chip-input").focus();
+  };
+  paint();
+  return list;
+}
+
+async function leadsSettings(step = 1) {
+  const r = await call("get_settings");
+  const s = r.settings, sec = r.secrets;
+  const terms = [...s.leads_query_terms], exclude = [...s.leads_exclude_words], files = [...(s.portfolio_files || [])];
+  const status = (ok, yes, no) => `<span class="pill ${ok ? "st-verde" : ""}">${ok ? "✓ " + yes : no}</span>`;
+  const subsOpts = SUBS_PRESETS.some(([v]) => v === s.leads_min_subscribers) ? SUBS_PRESETS : [...SUBS_PRESETS, [s.leads_min_subscribers, (s.leads_min_subscribers || 0).toLocaleString("pt-BR")]];
+  modal(`<div class="ls">
+    <div class="ls-head"><h2>⚙ Configurar a busca de leads</h2><button class="btn small" id="ls-x" title="Fechar">✕</button></div>
+    <div class="ls-steps">${["Conectar contas", "Quais canais procurar", "O e-mail que vai"].map((t, i) =>
+      `<button data-step="${i + 1}"><b>${i + 1}</b>${t}</button>`).join("")}</div>
+
+    <section data-pane="1">
+      <p class="ls-intro">Duas ligações, feitas uma vez só: o YouTube (para achar os canais) e o seu Gmail (para enviar os e-mails). As duas são grátis.</p>
+      <div class="ls-box">
+        <div class="ls-box-head"><b>YouTube</b>${status(sec.youtube_api_key, "conectado", "falta a chave")}</div>
+        <label>Chave da YouTube Data API v3</label>
+        <input type="password" id="ls-yt" placeholder="${sec.youtube_api_key ? "•••••••• já salva (cole outra só se quiser trocar)" : "cole aqui a chave, começa com AIza"}">
+        <div class="row" style="margin-top:8px"><button class="btn small" id="ls-yt-test">Testar chave</button><span class="small" id="ls-yt-out"></span></div>
+        <details class="ls-how"><summary>Como conseguir a chave (5 minutos)</summary><ol>
+          <li><a data-link="https://console.cloud.google.com/projectcreate">Crie um projeto no Google Cloud</a> (pode chamar de “Dubstudio”).</li>
+          <li><a data-link="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Abra a YouTube Data API v3</a> e clique em <b>Ativar</b>.</li>
+          <li><a data-link="https://console.cloud.google.com/apis/credentials">Em Credenciais</a>, clique em <b>Criar credenciais → Chave de API</b>.</li>
+          <li>Na chave, em <b>Restrições de API</b>, marque só “YouTube Data API v3” e salve.</li>
+          <li>Copie a chave, cole acima e clique em <b>Testar chave</b>.</li></ol></details>
+      </div>
+      <div class="ls-box">
+        <div class="ls-box-head"><b>Gmail</b>${status(s.gmail_address && sec.gmail_app_password, "conectado", "falta configurar")}</div>
+        <label>Seu endereço do Gmail</label><input id="ls-gmail" value="${esc(s.gmail_address)}" placeholder="voce@gmail.com">
+        <label>Senha de app do Gmail <span class="muted">(não é a sua senha normal)</span></label>
+        <input type="password" id="ls-gpass" placeholder="${sec.gmail_app_password ? "•••••••• já salva" : "16 letras que o Google mostra"}">
+        <details class="ls-how"><summary>Como conseguir a senha de app</summary><ol>
+          <li>Ative a <a data-link="https://myaccount.google.com/signinoptions/twosv">verificação em duas etapas</a> da sua conta Google.</li>
+          <li><a data-link="https://myaccount.google.com/apppasswords">Abra Senhas de app</a>, dê o nome “Dubstudio” e clique em <b>Criar</b>.</li>
+          <li>Copie as 16 letras e cole acima.</li></ol></details>
+      </div>
+    </section>
+
+    <section data-pane="2">
+      <p class="ls-intro">O app procura sozinho, uma vez por dia, canais brasileiros que ainda não têm áudio em outros idiomas.</p>
+      <div class="ls-grid">
+        <div><label>Quantos canais novos por dia</label>
+          <div class="ls-range"><input type="range" id="ls-per-day" min="1" max="30" value="${s.leads_per_day}"><b id="ls-per-day-v">${s.leads_per_day}</b></div>
+          <div class="muted small">Cada busca gasta parte da cota grátis do YouTube; até 15 por dia é tranquilo.</div></div>
+        <div><label>Tamanho mínimo do canal</label>
+          <select id="ls-min-subs">${subsOpts.map(([v, t]) => `<option value="${v}" ${v === s.leads_min_subscribers ? "selected" : ""}>${t} inscritos ou mais</option>`).join("")}</select>
+          <div class="muted small">Canais menores que isso são ignorados.</div></div>
+      </div>
+      <label>Assuntos para procurar</label>
+      <div class="chips-edit" id="ls-terms"></div>
+      <div class="muted small">Escreva um assunto e aperte <b>Enter</b>. Ex.: minecraft, roblox, vlog. Clique no × para tirar.</div>
+      <label>Descartar canais que falam de</label>
+      <div class="chips-edit" id="ls-exclude"></div>
+      <div class="muted small">Canais com essas palavras nos títulos ou na descrição são pulados (react, cortes, canal dark…).</div>
+    </section>
+
+    <section data-pane="3">
+      <p class="ls-intro">Este é o texto que já vem pronto em cada lead. Você ainda pode mudar antes de enviar.</p>
+      <label>Seu nome (assina os e-mails)</label><input id="ls-sender" value="${esc(s.sender_name)}" placeholder="Ex.: Ana Souza">
+      <label>Assunto</label><input id="ls-subj" value="${esc(s.email_template_subject)}">
+      <label>Mensagem</label>
+      <div class="ls-vars">Inserir no texto: <button type="button" data-var="{canal}">nome do canal</button><button type="button" data-var="{video}">último vídeo</button><button type="button" data-var="{remetente}">seu nome</button></div>
+      <textarea id="ls-body" rows="10">${esc(s.email_template_body)}</textarea>
+      <label>Portfólio (vai anexado em todo e-mail)</label><div id="ls-files"></div>
+      <button class="btn small" id="ls-add-file" style="margin-top:6px">+ Anexar arquivo</button>
+    </section>
+
+    <div class="ls-foot"><button class="btn" id="ls-prev">← Voltar</button><span class="muted small" id="ls-pos"></span>
+      <div class="row"><button class="btn" id="ls-next">Próximo →</button><button class="btn primary" id="ls-save">Salvar</button></div></div>
+  </div>`);
+  $("#modal-card").classList.add("wide");
+  chipEditor($("#ls-terms"), terms, "novo assunto…");
+  chipEditor($("#ls-exclude"), exclude, "nova palavra…");
+  const renderFiles = () => ($("#ls-files").innerHTML = files.length ? files.map((f, i) => `<div class="row small">📎 ${esc(f.split(/[\\/]/).pop())} <a href="#" data-rmf="${i}" class="muted">remover</a></div>`).join("") : `<span class="muted small">Nenhum arquivo.</span>`);
+  renderFiles();
+  $("#ls-files").onclick = (e) => { if (e.target.dataset.rmf) { e.preventDefault(); files.splice(+e.target.dataset.rmf, 1); renderFiles(); } };
+  $("#ls-add-file").onclick = async () => { files.push(...(await call("pick_files", "any", true))); renderFiles(); };
+  $("#ls-per-day").oninput = (e) => ($("#ls-per-day-v").textContent = e.target.value);
+  $$(".ls [data-link]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); call("open_url", a.dataset.link); }));
+  $$(".ls-vars [data-var]").forEach((b) => (b.onclick = () => {
+    const ta = $("#ls-body"), v = b.dataset.var, at = ta.selectionStart ?? ta.value.length;
+    ta.value = ta.value.slice(0, at) + v + ta.value.slice(ta.selectionEnd ?? at);
+    ta.focus(); ta.selectionStart = ta.selectionEnd = at + v.length;
+  }));
+  const show = (n) => {
+    step = n;
+    $$(".ls [data-pane]").forEach((p) => p.classList.toggle("hidden", +p.dataset.pane !== n));
+    $$(".ls-steps button").forEach((b) => b.classList.toggle("on", +b.dataset.step === n));
+    $("#ls-prev").style.visibility = n > 1 ? "visible" : "hidden";
+    $("#ls-next").classList.toggle("hidden", n === 3);
+    $("#ls-pos").textContent = `Passo ${n} de 3`;
+  };
+  $$(".ls-steps button").forEach((b) => (b.onclick = () => show(+b.dataset.step)));
+  $("#ls-prev").onclick = () => show(step - 1);
+  $("#ls-next").onclick = () => show(step + 1);
+  $("#ls-x").onclick = closeModal;
+  const save = async (quiet) => {
+    const out = {
+      gmail_address: $("#ls-gmail").value.trim(), sender_name: $("#ls-sender").value.trim(),
+      leads_per_day: +$("#ls-per-day").value, leads_min_subscribers: +$("#ls-min-subs").value,
+      leads_query_terms: terms, leads_exclude_words: exclude,
+      email_template_subject: $("#ls-subj").value, email_template_body: $("#ls-body").value, portfolio_files: files,
+    };
+    const secrets = { youtube_api_key: $("#ls-yt").value.trim(), gmail_app_password: $("#ls-gpass").value.replace(/\s+/g, "") };
+    const res = await call("save_settings", out, secrets);
+    SETTINGS = res.settings;
+    if (!quiet) { toast("Configurações dos leads salvas."); closeModal(); if (state.view === "leads") viewLeads(); }
+    return res;
+  };
+  $("#ls-save").onclick = () => save(false);
+  $("#ls-yt-test").onclick = async () => {
+    const out = $("#ls-yt-out");
+    out.innerHTML = `<span class="spin"></span> testando…`;
+    try {
+      if ($("#ls-yt").value.trim()) { await save(true); $("#ls-yt").value = ""; }
+      await api.test_youtube_key();
+      out.innerHTML = `<span class="txt-green">✅ Funcionando! O YouTube aceitou a chave.</span>`;
+    } catch (e) { out.innerHTML = `<span class="txt-red">❌ ${esc(e.message || e)}</span>`; }
+  };
+  show(step);
+}
+
+// subscriber count the way YouTube shows it in Portuguese: 366 mil, 1,25 mi, 12,3 mi (3 significant digits)
+const SUBS_FMT = new Intl.NumberFormat("pt-BR", { notation: "compact", compactDisplay: "short", maximumSignificantDigits: 3, roundingMode: "trunc" });
+function subsShort(n) { return SUBS_FMT.format(n || 0).replace(/\s+/g, " "); }
+
+// where the lead's e-mail is: in the description, hidden behind YouTube's "Não sou um robô", or nowhere on YouTube
+function leadMailInfo(l) {
+  if (l.email) return "✉️ " + esc(l.email);
+  if (l.email_hidden) return `<span class="mail-hidden">🔒 E-mail comercial escondido pelo YouTube</span> <a class="mail-open" data-about="${esc(l.url)}">Abrir aba Sobre</a>
+    <span class="muted">(clique em “Ver endereço de e-mail”, confirme que não é robô e cole em “Enviar e-mail”)</span>`;
+  if (l.email_hidden === 0) return "Sem e-mail no canal: veja o Instagram ou outras redes na aba Sobre.";
+  return "Sem e-mail na descrição: veja a aba Sobre do canal ou o Instagram.";
+}
+async function checkHiddenEmails(rows) {  // leads not checked yet (older ones): one by one, in the background
+  for (const l of rows.filter((l) => !l.email && (l.email_hidden === null || l.email_hidden === undefined))) {
+    try { l.email_hidden = (await api.check_hidden_email(l.id)) ? 1 : 0; } catch { continue; }
+    const el = $(`[data-mailinfo="${l.id}"]`);
+    if (el) el.innerHTML = leadMailInfo(l);
+  }
 }
 
 function mailModal(l) {
@@ -683,53 +1033,46 @@ async function viewSettings() {
         <div class="muted small">Os vídeos, youtubers, leads e chaves desta tela são só desta conta.</div></div>
       <button class="btn" id="logout">Sair da conta</button></div>`
     : AUTH.configured ? "" : `<div class="card account"><div style="flex:1"><b>Login desativado</b><div class="muted small">Sem login, todos que usam este PC veem os mesmos dados. Para ativar Google, Discord e e-mail, siga “Login” no README do projeto.</div></div></div>`;
-  $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito. As chaves ficam no Gerenciador de Credenciais do Windows.</p>
+  $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito, menos o Claude (opcional, pago por uso). As chaves ficam no Gerenciador de Credenciais do Windows.</p>
     ${conta}
-    <div class="grid2"><div class="card"><h2>Leads e e-mail</h2>
-      ${keyField("youtube_api_key", "Chave da YouTube Data API v3", "Grátis: console.cloud.google.com → ativar “YouTube Data API v3” → Credenciais → Criar chave de API.")}
-      <label>Seu Gmail</label><input data-k="gmail_address" value="${esc(s.gmail_address)}">
-      ${keyField("gmail_app_password", "Senha de app do Gmail", "myaccount.google.com/apppasswords (precisa da verificação em 2 etapas). Não é a senha normal.")}
-      <label>Nome que assina os e-mails</label><input data-k="sender_name" value="${esc(s.sender_name)}">
-      <label>Portfólio (anexos padrão)</label><div id="pf"></div><button class="btn small" id="pf-add">+ Adicionar arquivo</button>
-      <div class="grid2"><div><label>Leads por dia</label><input type="number" data-k="leads_per_day" value="${s.leads_per_day}"></div>
-        <div><label>Mínimo de inscritos</label><input type="number" data-k="leads_min_subscribers" value="${s.leads_min_subscribers}"></div></div>
-      <label>Termos de busca (um por linha)</label><textarea data-k="leads_query_terms" data-lines rows="4">${esc(s.leads_query_terms.join("\n"))}</textarea>
-      <label>Palavras que descartam um canal (react, cortes…)</label><textarea data-k="leads_exclude_words" data-lines rows="4">${esc(s.leads_exclude_words.join("\n"))}</textarea>
-      <label>Assunto padrão</label><input data-k="email_template_subject" value="${esc(s.email_template_subject)}">
-      <label>Modelo de e-mail — use {canal}, {video} (último vídeo) e {remetente}</label><textarea data-k="email_template_body" rows="9">${esc(s.email_template_body)}</textarea>
-    </div>
-    <div class="card"><h2>Tradução adaptada (grátis)</h2>
-      <label>Motor de tradução <span class="pill">em uso: ${esc(r.engine)}</span></label>
-      <select data-k="translate_engine">${[["auto", "Automático: Gemini se tiver chave, senão Google Tradutor"], ["gemini", "Gemini (grátis, adapta gírias e tempo)"], ["ollama", "Ollama no próprio PC (offline)"], ["google", "Google Tradutor (literal, sem chave)"]].map(([v, t]) => `<option value="${v}" ${v === s.translate_engine ? "selected" : ""}>${t}</option>`).join("")}</select>
-      ${keyField("gemini_api_key", "Chave grátis do Gemini", "aistudio.google.com/apikey → “Create API key” (conta Google, sem cartão). É o que faz a adaptação de gírias e o encaixe no tempo.")}
-      <div class="grid2"><div><label>Modelo do Gemini</label><input data-k="gemini_model" value="${esc(s.gemini_model)}"></div>
-        <div><label>Modelo do Ollama</label><input data-k="ollama_model" value="${esc(s.ollama_model)}"></div></div>
-      <label class="checkline" style="margin:12px 0 0 !important"><input type="checkbox" data-k="auto_translate" ${s.auto_translate !== false ? "checked" : ""}> Readaptar sozinho quando eu mudar o português</label>
-      <div class="row" style="margin-top:10px"><button class="btn small" id="test-tr">Testar tradução</button><span class="small" id="test-out"></span></div>
+    <div class="grid2"><div class="card">
+      <div class="leads-moved"><div><b>Leads e e-mail</b><div class="muted small">Chave do YouTube, Gmail, quais canais procurar e o modelo do e-mail ficam agora na tela Leads, no botão ⚙ ao lado de “Buscar leads agora”.</div></div><button class="btn small" id="go-leads-set">Abrir</button></div>
+      <h2 style="margin-top:22px">Aparência</h2>
+      <label>Tema</label><select data-k="theme">${THEMES.map(([v, t]) => `<option value="${v}" ${v === themeMode() ? "selected" : ""}>${t}</option>`).join("")}</select>
       <h2 style="margin-top:22px">Atualizações</h2>
       <div class="row small"><span>Versão instalada: <b>${esc(r.version || "?")}</b></span><button class="btn small" id="upd-check">Verificar atualizações</button></div>
       <div id="upd-out" class="small" style="margin-top:8px"></div>
       <h2 style="margin-top:22px">Transcrição</h2>
       <label>Transcrição (Whisper, no próprio PC)</label><div class="row"><select data-k="whisper_model" style="flex:1">${[["large-v3", "large-v3 (mais preciso)"], ["large-v3-turbo", "large-v3-turbo (mais rápido, usa menos memória)"], ["medium", "medium"], ["small", "small (PC fraco)"]].map(([v, t]) => `<option value="${v}" ${v === s.whisper_model ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select data-k="whisper_device" style="flex:1">${[["auto", "placa de vídeo se der"], ["cuda", "só placa de vídeo"], ["cpu", "só processador"]].map(([v, t]) => `<option value="${v}" ${v === s.whisper_device ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    </div>
+    <div class="card"><h2>Tradução adaptada</h2>
+      <label>Motor de tradução <span class="pill">em uso: ${esc(r.engine)}</span></label>
+      <select data-k="translate_engine">${[["auto", "Automático: Gemini se tiver chave, senão Claude, senão Google Tradutor"], ["gemini", "Gemini (grátis, adapta gírias e tempo)"], ["claude", "Claude (pago por uso, adapta gírias e tempo)"], ["ollama", "Ollama no próprio PC (offline)"], ["google", "Google Tradutor (literal, sem chave)"]].map(([v, t]) => `<option value="${v}" ${v === s.translate_engine ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <label>Revisão cruzada</label>
+      <select data-k="review_engine">${[["auto", "Automático: outro motor revisa (Claude ↔ Gemini) se tiver as duas chaves"], ["gemini", "Gemini revisa"], ["claude", "Claude revisa"], ["ollama", "Ollama revisa"], ["off", "Sem revisão (mais rápido, gasta menos)"]].map(([v, t]) => `<option value="${v}" ${v === (s.review_engine || "auto") ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <div class="muted small">Antes de traduzir, o app monta um guia do vídeo (termos, gírias e tom). Cada fala vem em versões de tamanhos diferentes e o app escolhe a que cabe no tempo. Depois, outro motor revisa e as falas reprovadas são refeitas com o motivo. O que não ficar certo aparece com ⚠.</div>
+      ${keyField("gemini_api_key", "Chave grátis do Gemini", "aistudio.google.com/apikey → “Create API key” (conta Google, sem cartão).")}
+      ${keyField("anthropic_api_key", "Chave da API do Claude (opcional, paga por uso)", "platform.claude.com → API Keys. Com as duas chaves, um motor traduz e o outro revisa.")}
+      <div class="grid2"><div><label>Modelo do Gemini</label><input data-k="gemini_model" value="${esc(s.gemini_model)}"></div>
+        <div><label>Modelo do Claude</label><input data-k="claude_model" value="${esc(s.claude_model || "claude-opus-5-5")}"></div></div>
+      <div class="grid2"><div><label>Modelo do Ollama</label><input data-k="ollama_model" value="${esc(s.ollama_model)}"></div><div></div></div>
+      <label class="checkline" style="margin:12px 0 0 !important"><input type="checkbox" data-k="auto_translate" ${s.auto_translate !== false ? "checked" : ""}> Readaptar sozinho quando eu mudar o português</label>
+      <div class="row" style="margin-top:10px"><button class="btn small" id="test-tr">Testar tradução</button><span class="small" id="test-out"></span></div>
       <p class="muted small" style="margin-top:18px">Dados do app: ${esc(r.data_dir)}</p>
     </div></div>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" id="save-set">Salvar configurações</button></div>`;
-  const pf = [...s.portfolio_files];
-  const renderPf = () => ($("#pf").innerHTML = pf.map((f, i) => `<div class="row small">📎 ${esc(f.split(/[\\/]/).pop())} <a href="#" data-rm="${i}" class="muted">remover</a></div>`).join("") || `<span class="muted small">Nenhum.</span>`);
-  renderPf();
-  $("#pf").onclick = (e) => { if (e.target.dataset.rm) { e.preventDefault(); pf.splice(+e.target.dataset.rm, 1); renderPf(); } };
-  $("#pf-add").onclick = async () => { pf.push(...(await call("pick_files", "any", true))); renderPf(); };
   $("#upd-check").onclick = () => checkUpdate(true);
+  $("#go-leads-set").onclick = () => { go("leads"); setTimeout(leadsSettings, 0); };
   if ($("#logout")) $("#logout").onclick = async () => { if (!confirm("Sair desta conta? Na próxima vez será preciso entrar de novo.")) return; await call("logout"); location.reload(); };
   if (UPDATE && UPDATE.available) showUpdate(UPDATE);
   $("#test-tr").onclick = async () => {
     $("#test-out").innerHTML = `<span class="spin"></span> testando (salve antes se mudou algo)…`;
-    try { const t = await call("test_translation"); $("#test-out").innerHTML = `✅ ${esc(t.engine)}: “${esc(t.sample)}”`; }
+    try { const t = await call("test_translation"); $("#test-out").innerHTML = `✅ ${esc(t.engine)}: “${esc(t.sample)}”${t.note ? `<div class="txt-yellow">⚠ ${esc(t.note)}</div>` : ""}`; }
     catch (e) { $("#test-out").textContent = "❌ " + (e.message || e); }
   };
   $("#save-set").onclick = async () => {
-    const out = { portfolio_files: pf };
+    const out = {};
     $$("[data-k]").forEach((el) => {
       let v = el.value;
       if (el.type === "number") v = +v;
@@ -739,7 +1082,7 @@ async function viewSettings() {
     });
     const secrets = Object.fromEntries($$("[data-secret]").map((el) => [el.dataset.secret, el.value.trim()]));
     const res = await call("save_settings", out, secrets);
-    SETTINGS = res.settings; toast("Configurações salvas."); viewSettings();
+    SETTINGS = res.settings; applyHighlight(); applyTheme(); toast("Configurações salvas."); viewSettings();
   };
 }
 
@@ -887,7 +1230,7 @@ window.addEventListener("pywebviewready", async () => {
 
 async function startApp() {
   const r = await call("get_settings");
-  LANGS = r.languages; DEFAULT_CPS = r.default_cps; SETTINGS = r.settings;
+  LANGS = r.languages; DEFAULT_CPS = r.default_cps; SETTINGS = r.settings; applyHighlight(); applyTheme();
   paintMe();
   go("videos");
   if (api.check_update) { setTimeout(() => checkUpdate(false), 3000); setInterval(() => checkUpdate(false), UPDATE_EVERY); }

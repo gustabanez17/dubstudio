@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Dubstudio</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; font: 14px "Segoe UI", system-ui, sans-serif; color: #9a93ad;
+    background: radial-gradient(50% 45% at 50% 40%, #3a1f8a55, transparent 70%), #0b0a10; }
+  @media (prefers-color-scheme: light) { body { color: #686180; background: radial-gradient(50% 45% at 50% 40%, #7c4dff30, transparent 70%), #f5f4fa; } }
+  .box { text-align: center; }
+  img { height: 84px; filter: drop-shadow(0 6px 22px #7c4dff88); }
+  .spin { width: 18px; height: 18px; margin: 22px auto 10px; border: 2px solid #7c4dff40; border-top-color: #9d7bff; border-radius: 50%; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  #err { display: none; max-width: 460px; color: #f87171; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="box">
+  <img src="logo.png" alt="Dubstudio">
+  <div class="spin"></div>
+  <div id="msg">Abrindo o Dubstudio…</div>
+  <p id="err"></p>
+</div>
+</body>
+</html>
