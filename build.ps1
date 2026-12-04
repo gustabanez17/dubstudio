@@ -32,7 +32,7 @@ if ($Tauri) {
     Remove-Item -Recurse -Force dist\dubstudio -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force dist\dubstudio | Out-Null
     Move-Item dist\dubstudio-backend dist\dubstudio\backend
-    Copy-Item shell	argetelease\dubstudio.exe dist\dubstudio\dubstudio.exe
+    Copy-Item shell\target\release\dubstudio.exe dist\dubstudio\dubstudio.exe
 }
 Write-Host "Pronto: dist\dubstudio\dubstudio.exe"
 
