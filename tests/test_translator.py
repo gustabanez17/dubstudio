@@ -59,16 +59,47 @@ def run(items, **kw):
 def test_auto_engines(profile, monkeypatch):
     keys = set()
     monkeypatch.setattr(config, "get_secret", lambda name: "k" if name in keys else "")
-    assert translator.engine_name() == "google" and translator.review_engine_name() is None
+    assert translator.engine_name() is None and translator.review_engine_name() is None  # no Google fallback
+    assert translator.engine_label() == "nenhuma IA configurada"
     keys.add("gemini_api_key")
-    assert (translator.engine_name(), translator.review_engine_name()) == ("gemini", "gemini")  # self-review
+    assert (translator.engine_name(), translator.review_engine_name()) == ("gemini", None)  # one engine: no self-review
     keys.add("anthropic_api_key")
     assert (translator.engine_name(), translator.review_engine_name()) == ("gemini", "claude")  # cross review
     assert "revisão: Claude" in translator.engine_label()
+    keys.add("openai_api_key")
+    assert (translator.engine_name(), translator.review_engine_name()) == ("openai", "gemini")  # ChatGPT first
     profile.save_settings({"translate_engine": "claude"})
-    assert translator.review_engine_name() == "gemini"
+    assert translator.review_engine_name() == "openai"
+    profile.save_settings({"review_engine": "claude"})
+    assert translator.review_engine_name() == "claude"  # chosen by hand: the same engine may review itself
     profile.save_settings({"review_engine": "off"})
     assert translator.review_engine_name() is None
+
+
+def test_google_saved_by_old_versions_means_auto(profile, monkeypatch):
+    monkeypatch.setattr(config, "get_secret", lambda name: "k" if name == "gemini_api_key" else "")
+    profile.save_settings({"translate_engine": "google"})
+    assert translator.engine_name() == "gemini"
+
+
+def test_no_engine_says_what_to_configure(profile, no_secrets):
+    with pytest.raises(RuntimeError, match="ChatGPT.*Gemini"):
+        run([item(1)])
+
+
+def test_engine_change_counts_on_the_next_try(profile, monkeypatch):
+    """She picks another engine after an error: the next translation already uses it (nothing cached)."""
+    keys = {"openai_api_key"}
+    monkeypatch.setattr(config, "get_secret", lambda name: "k" if name in keys else "")
+    gem, gpt = Fake(), Fake()
+    monkeypatch.setitem(translator.CALLS, "gemini", gem)
+    monkeypatch.setitem(translator.CALLS, "openai", gpt)
+    profile.save_settings({"translate_engine": "gemini"})
+    gem.lines = lambda u, s: (_ for _ in ()).throw(RuntimeError("O Gemini precisa de uma chave"))
+    with pytest.raises(RuntimeError, match="Gemini"):
+        run([item(1)])
+    profile.save_settings({"translate_engine": "auto"})
+    assert run([item(1)])["texts"] == {"1": "ok 1"} and gpt.calls
 
 
 # ---------------------------------------------------------------- happy path
@@ -220,12 +251,41 @@ def test_review_off(engines, profile):
     assert not cla.calls
 
 
-# ---------------------------------------------------------------- google and context
-def test_google_is_literal_and_reports_long_lines(profile, no_secrets, monkeypatch):
-    monkeypatch.setattr(translator, "literal", lambda text, lang: "x" * 60 if text == "frase 2" else f"{lang}:{text}")
-    res = run([item(1), item(2)])
-    assert res["texts"] == {"1": "en:frase 1", "2": "x" * 60}
-    assert list(res["issues"]) == ["2"]
+# ---------------------------------------------------------------- parallel blocks and context
+def test_blocks_run_in_parallel_and_all_come_back(engines, profile):
+    import threading
+    import time as _time
+
+    gem, _ = engines
+    live, peak, lock = [0], [0], threading.Lock()
+
+    def slow(u, s):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        _time.sleep(0.05)
+        with lock:
+            live[0] -= 1
+        return {"lines": [{"id": r["id"], "variants": [f"ok {r['id']}"]} for r in payload(u)]}
+
+    gem.lines = slow
+    chunks, msgs = [], []
+    res = run([item(i) for i in range(1, 41)], chunk=5, on_chunk=chunks.append, progress=msgs.append)
+    assert res["texts"] == {str(i): f"ok {i}" for i in range(1, 41)}
+    assert 1 < peak[0] <= 4 and len(chunks) == 8  # 4 blocks at a time by default
+    assert msgs[-1].endswith("40/40")
+    profile.save_settings({"translate_parallel": 1})
+    peak[0] = 0
+    run([item(i) for i in range(1, 11)], chunk=5)
+    assert peak[0] == 1
+
+
+def test_an_engine_error_stops_every_block(engines):
+    gem, _ = engines
+    gem.lines = lambda u, s: (_ for _ in ()).throw(RuntimeError("sem crédito"))
+    with pytest.raises(RuntimeError, match="sem crédito"):
+        run([item(i) for i in range(1, 30)], chunk=3)
+
 
 
 def test_script_window_for_small_context():
@@ -270,6 +330,57 @@ def test_claude_request(profile, monkeypatch):
     Resp.stop_reason = "refusal"
     with pytest.raises(translator.FormatError):
         translator._claude("sys", "user", translator.LINES_SCHEMA)
+
+
+class _Resp:
+    def __init__(self, status, data, headers=None):
+        self.status_code, self._data, self.headers = status, data, headers or {}
+        self.text = str(data)
+
+    def json(self):
+        return self._data
+
+
+def test_openai_request(profile, monkeypatch):
+    sent = []
+    answers = [_Resp(429, {"error": {"code": "rate_limit_exceeded"}}, {"retry-after": "0"}),
+               _Resp(200, {"status": "completed", "output": [
+                   {"type": "reasoning", "summary": []},
+                   {"type": "message", "content": [{"type": "output_text", "text": '{"lines": []}'}]}]})]
+
+    def post(url, json, headers, timeout):
+        sent.append((url, json, headers))
+        return answers.pop(0)
+
+    monkeypatch.setattr(translator.requests, "post", post)
+    monkeypatch.setattr(translator.time, "sleep", lambda s: None)
+    monkeypatch.setattr(config, "get_secret", lambda name: "sk-test" if name == "openai_api_key" else "")
+    assert translator._openai("sys", "user", translator.LINES_SCHEMA) == '{"lines": []}'
+    url, body, headers = sent[-1]
+    assert url == "https://api.openai.com/v1/responses" and headers["Authorization"] == "Bearer sk-test"
+    assert body["model"] == "gpt-6.2-sol" and body["reasoning"] == {"effort": "low"}
+    assert body["instructions"] == "sys" and body["input"] == "user"
+    assert body["text"]["format"]["schema"] is translator.LINES_SCHEMA and body["text"]["format"]["strict"] is True
+    assert len(sent) == 2  # the 429 was retried
+
+
+@pytest.mark.parametrize("status,data,expected", [
+    (401, {"error": {"code": "invalid_api_key"}}, "inválida"),
+    (429, {"error": {"code": "insufficient_quota", "type": "insufficient_quota"}}, "Plus/Pro"),
+    (404, {"error": {"code": "model_not_found"}}, "Modelo do ChatGPT"),
+])
+def test_openai_errors_say_what_to_do(profile, monkeypatch, status, data, expected):
+    monkeypatch.setattr(translator.requests, "post", lambda *a, **k: _Resp(status, data))
+    monkeypatch.setattr(config, "get_secret", lambda name: "sk-test")
+    with pytest.raises(RuntimeError, match=expected):
+        translator._openai("s", "u", {})
+
+
+def test_openai_and_gemini_need_their_key(profile, no_secrets):
+    with pytest.raises(RuntimeError, match="platform.openai.com"):
+        translator._openai("s", "u", {})
+    with pytest.raises(RuntimeError, match="aistudio.google.com"):
+        translator._gemini("s", "u", {})
 
 
 def test_claude_missing_from_old_installs(profile, monkeypatch):

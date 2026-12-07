@@ -5,7 +5,17 @@
 #                         dist\dubstudio\dubstudio.exe (Rust) + dist\dubstudio\backend\dubstudio-backend.exe
 param([switch]$Installer, [switch]$Tauri)
 $ErrorActionPreference = "Stop"
-if (-not (Test-Path .venv)) { python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt }
+# pip, PyInstaller and cargo print their progress on stderr: Windows PowerShell 5.1 would stop on that when the
+# output is redirected (e.g. to a log), so they run here and only a non-zero exit code counts as a failure
+function Invoke-Tool([string]$What, [scriptblock]$Run) {
+    $ErrorActionPreference = "Continue"
+    & $Run 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "$What falhou (código $LASTEXITCODE)." }
+}
+if (-not (Test-Path .venv)) {
+    python -m venv .venv
+    Invoke-Tool "pip install" { .\.venv\Scripts\python -m pip install --disable-pip-version-check -r requirements.txt }
+}
 
 New-Item -ItemType Directory -Force bin | Out-Null
 foreach ($exe in "ffmpeg", "ffprobe") {
@@ -15,7 +25,7 @@ foreach ($exe in "ffmpeg", "ffprobe") {
 # Tauri: the engine is a console program (its stdin/stdout talk to the Rust window, which hides the console)
 $pyName = if ($Tauri) { "dubstudio-backend" } else { "dubstudio" }
 $pyMode = if ($Tauri) { "--console" } else { "--windowed" }
-.\.venv\Scripts\pyinstaller --noconfirm --clean $pyMode --name $pyName --icon ui\img\icon.ico `
+Invoke-Tool "PyInstaller" { .\.venv\Scripts\pyinstaller --noconfirm --clean $pyMode --name $pyName --icon ui\img\icon.ico `
     --add-data "ui;ui" --add-data "bin;bin" `
     --collect-all faster_whisper --collect-all ctranslate2 `
     --collect-binaries nvidia.cublas --collect-binaries nvidia.cudnn `
@@ -23,12 +33,12 @@ $pyMode = if ($Tauri) { "--console" } else { "--windowed" }
     --hidden-import difflib --hidden-import unicodedata --hidden-import zipfile --hidden-import hashlib --hidden-import csv `
     --hidden-import html --hidden-import html.parser --hidden-import xml.etree.ElementTree --hidden-import concurrent.futures `
     --hidden-import statistics --hidden-import dataclasses --hidden-import email.mime.multipart --hidden-import email.mime.application `
-    dubstudio.py
+    dubstudio.py }
 
 if ($Tauri) {
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Instale o Rust: winget install Rustlang.Rustup" }
-    Push-Location shell; cargo build --release; $ok = $LASTEXITCODE; Pop-Location
-    if ($ok) { throw "A janela em Rust não compilou." }
+    Push-Location shell
+    try { Invoke-Tool "A janela em Rust (cargo build)" { cargo build --release } } finally { Pop-Location }
     Remove-Item -Recurse -Force dist\dubstudio -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force dist\dubstudio | Out-Null
     Move-Item dist\dubstudio-backend dist\dubstudio\backend

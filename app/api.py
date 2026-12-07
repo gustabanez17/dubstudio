@@ -106,13 +106,28 @@ def _set_clipboard(text: str):
         u32.CloseClipboard()
 
 
+class Stopped(Exception):
+    """She paused or cancelled a video while it was waiting or being prepared."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind  # "pausado" | "cancelado"
+
+
 class Api:
+    PREP_AT_ONCE = 1  # videos prepared at the same time: transcriptions share the GPU, so one at a time is fastest
+
     def __init__(self):
         self._window = None  # pywebview window, or server.Shell when the Rust (Tauri) window hosts the page
         self._out = None  # server mode: sends a push to the page as JSON instead of running JS in it
         self._lock = threading.RLock()  # serialises read-modify-write of a job (UI edits vs. translation thread)
         self._avatar_tried = set()  # (table, id) already looked up this run, found or not
         self._prep = {}  # job id -> Prep.state of the videos being prepared now (gone when it finishes or fails)
+        # preparation queue: videos wait their turn in order; she can pause, cancel or move one to the front
+        self._queue = []          # job ids waiting or running, in order
+        self._active = set()      # job ids being prepared right now
+        self._stop = {}           # job id -> "pausado" | "cancelado" asked for
+        self._qcond = threading.Condition()
 
     # ---------------- infra ----------------
     def _js(self, code):
@@ -324,7 +339,7 @@ class Api:
         segs = [{"id": i + 1, "start": None, "end": None, "text": t} for i, t in enumerate(align.split_paragraphs(script))]
         creator = db.get_creator(creator_id) or {}
         segs, _ = script_tools.apply_glossary(segs, creator.get("glossary", ""))
-        db.update_job(jid, segments=segs, translations={lang: {} for lang in languages},
+        db.update_job(jid, segments=segs, translations={lang: {} for lang in languages}, script_pasted=1 if segs else 0,
                       status="na fila", parts_done={}, tr_src={}, tr_notes={}, bible={})
         return jid
 
@@ -349,8 +364,11 @@ class Api:
 
         Progress goes to the page as onEvent("prep", jid, Prep.state) and is in list_jobs/get_job as "prep".
         A failure is kept on the job (status "falhou" + error), so it still shows after the app is reopened."""
-        if jid in self._prep:
-            raise RuntimeError("Esse vídeo já está sendo preparado.")
+        with self._qcond:
+            if jid in self._queue:
+                raise RuntimeError("Esse vídeo já está na fila de preparo.")
+            self._queue.append(jid)
+            self._stop.pop(jid, None)
         job = db.get_job(jid)
         download = bool(job["source_url"] and not job["video_path"])
         stages = (["download"] if download else []) + \
@@ -361,21 +379,39 @@ class Api:
             self._emit("prep", jid, state)
 
         prep = Prep(stages, push)
-        db.update_job(jid, error="")
+        db.update_job(jid, error="", status="na fila")
         push(dict(prep.state))
+        self._queue_changed()
 
         def work(progress):
             def report(msg, frac=None):
+                if self._stop.get(jid):
+                    raise Stopped(self._stop[jid])  # checked on every progress step: stops within seconds
                 prep(msg, frac)
                 progress(msg)
             try:
+                self._wait_turn(jid, prep)
                 res = steps(report)
             except Exception as e:
+                kind = self._stop.get(jid)
+                if kind:  # paused or cancelled (whatever the exception it surfaced as, e.g. inside yt-dlp)
+                    db.update_job(jid, status=kind, error="")
+                    self._prep.pop(jid, None)
+                    self._emit("prep", jid, None)
+                    return {"stopped": kind}
                 msg = errors.friendly(e)
                 db.update_job(jid, status="falhou", error=msg)
                 prep.fail(msg)
                 self._prep.pop(jid, None)
                 raise
+            finally:
+                with self._qcond:
+                    self._active.discard(jid)
+                    if jid in self._queue:
+                        self._queue.remove(jid)
+                    self._stop.pop(jid, None)
+                    self._qcond.notify_all()
+                self._queue_changed()
             self._prep.pop(jid, None)
             self._emit("prep", jid, None)
             return res
@@ -407,7 +443,7 @@ class Api:
                         segs = [{**s, "start": a, "end": b} for s, (a, b) in zip(job["segments"], spans)]
                     else:
                         segs, fixes = script_tools.apply_glossary(paras, creator.get("glossary", ""))
-                    db.update_job(jid, segments=segs)
+                    db.update_job(jid, segments=segs, **({} if job["segments"] else {"script_pasted": 0}))
             job = db.get_job(jid)
             if not job["segments"]:
                 raise RuntimeError("Nada para traduzir: cole o roteiro ou informe o vídeo.")
@@ -423,11 +459,90 @@ class Api:
                     if r["warning"]:
                         warns.append(r["warning"])
                 except Exception as e:  # noqa: BLE001 - the script is ready even if translation failed
+                    if self._stop.get(jid):
+                        raise
                     warns.append(f"Tradução para {names().get(lang, lang)} não concluída: {errors.friendly(e)}")
             warn = " · ".join(warns)
             db.update_job(jid, status="em revisão")
             return {"paragraphs": len(job["segments"]), "glossary_fixes": fixes, "warning": warn}
         return self._bg(work)
+
+    # ---------------- preparation queue ----------------
+    def _wait_turn(self, jid, prep):
+        """Block until this video is first in line (skipping the ones running) and a slot is free."""
+        with self._qcond:
+            while True:
+                if self._stop.get(jid):
+                    raise Stopped(self._stop[jid])
+                waiting = [j for j in self._queue if j not in self._active]
+                if len(self._active) < self.PREP_AT_ONCE and waiting and waiting[0] == jid:
+                    self._active.add(jid)
+                    break
+                self._qcond.wait(1.0)
+        self._queue_changed()
+
+    def _queue_changed(self):
+        """Tell every waiting video its place in line (the bar shows "Na fila · 2º")."""
+        with self._qcond:
+            waiting = [j for j in self._queue if j not in self._active]
+        for pos, j in enumerate(waiting, 1):
+            st = self._prep.get(j)
+            if st and st.get("waiting") and not st.get("stage"):
+                st = {**st, "label": "Na fila", "detail": f"{pos}º na fila: começa quando o vídeo da frente terminar",
+                      "queue": pos}
+                self._prep[j] = st
+                self._emit("prep", j, st)
+
+    def queue_info(self):
+        with self._qcond:
+            return {"queue": list(self._queue), "active": sorted(self._active)}
+
+    def stop_job(self, jid, kind="pausado"):
+        """Pause or cancel a video that is waiting or being prepared. What was already done is kept: a paused
+        download continues where it stopped; a transcription starts over; translated paragraphs stay."""
+        if kind not in ("pausado", "cancelado"):
+            raise ValueError(kind)
+        with self._qcond:
+            if jid not in self._queue:
+                return False
+            self._stop[jid] = kind
+            self._qcond.notify_all()
+        return True
+
+    def prioritize_job(self, jid):
+        """Move a waiting video to the front of the line (it starts as soon as the current one ends)."""
+        with self._qcond:
+            if jid not in self._queue or jid in self._active:
+                return False
+            self._queue.remove(jid)
+            first = next((i for i, j in enumerate(self._queue) if j not in self._active), len(self._queue))
+            self._queue.insert(first, jid)
+            self._qcond.notify_all()
+        self._queue_changed()
+        return True
+
+    def redo_job(self, jid, mode="translate"):
+        """Do a video again with the current settings (engine, Whisper model...).
+        mode: "translate" = translate every language again; "retime" = transcribe again keeping her Portuguese
+        (re-fits it to the time); "transcribe" = transcribe again and use the new transcription as the Portuguese.
+        Translations, "pronto" marks, warnings and the video guide are cleared, then the video joins the queue."""
+        if mode not in ("translate", "retime", "transcribe"):
+            raise ValueError(mode)
+        with self._qcond:
+            if jid in self._queue:
+                raise RuntimeError("Espere o preparo atual terminar (ou pause) antes de refazer.")
+        with self._lock:
+            job = db.get_job(jid)
+            if mode != "translate":
+                if not (job["video_path"] or job["source_url"]):
+                    raise RuntimeError("Este vídeo só tem roteiro: não há áudio para transcrever de novo.")
+                (self._job_dir(job) / "words.json").unlink(missing_ok=True)
+            fields = {"translations": {lang: {} for lang in job["translations"]}, "tr_src": {}, "tr_notes": {},
+                      "bible": {}, "parts_done": {}, "error": ""}
+            if mode == "transcribe":
+                fields.update(segments=[], script_pasted=0)
+            db.update_job(jid, **fields)
+        return self.process_job(jid)
 
     def save_script(self, jid, texts):
         """Full Portuguese script as a list of paragraphs. Keeps ids/translations of surviving paragraphs."""
@@ -591,6 +706,7 @@ class Api:
         return {"path": path, "folder": str(d)}
 
     def delete_job(self, jid):
+        self.stop_job(jid, "cancelado")  # a video still in the queue stops first
         db.delete_job(jid)
         return True
 

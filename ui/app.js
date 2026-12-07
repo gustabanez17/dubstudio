@@ -156,7 +156,8 @@ async function viewVideos() {
   const creatorName = (creators.find((c) => String(c.id) === state.vidCreator) || {}).name;
   const statusCell = (j) => {
     const l = lightOf(j);
-    if (j.prep) return `<div data-prep="${j.id}" data-size="compact">${prepHtml(j.prep, true)}</div>`;
+    if (j.prep) return `<div data-prep="${j.id}" data-size="compact">${prepHtml(j.prep, true, j.id)}</div>`;
+    if (j.status === "pausado" || j.status === "cancelado") return `<span class="pill">${j.status === "pausado" ? "⏸ Pausado" : "⏹ Cancelado"}</span> <button class="btn small" data-q="resume" data-jid="${j.id}">▶ ${j.status === "pausado" ? "Retomar" : "Preparar"}</button>`;
     if (j.status === "falhou") return `<span class="pill err" title="${esc(j.error || "")}">⚠ Falhou · abra para tentar de novo</span>`;
     if (!l) return `<span class="pill" title="O app foi fechado antes de terminar. Abra o vídeo para continuar.">⏸ Preparo parado</span>`;
     return `<span class="light l-${l}">${LIGHTS[l].icon ? `<b>${LIGHTS[l].icon}</b>` : "<i></i>"}${LIGHTS[l].label}</span>`;
@@ -196,7 +197,8 @@ async function viewVideos() {
         <td class="small langs">${langsCell(j)}</td>
         <td class="time">${j.light === "verde" ? brDate(j.done_at) : "—"}</td>
         <td class="time">${esc((j.updated_at || "").replace("T", " ").slice(0, 16))}</td></tr>`).join("")}</table>`}</div>`;
-  $$("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => go("videos", { jobId: +tr.dataset.id, lang: null })));
+  $$("tr[data-id]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("[data-q]")) go("videos", { jobId: +tr.dataset.id, lang: null }); }));
+  bindQueue($("#main"));
   $("#new-job").addEventListener("click", () => newJobModal(creators));
   for (const [id, key] of [["#v-creator", "vidCreator"], ["#v-status", "vidStatus"], ["#v-period", "vidPeriod"], ["#v-from", "vidFrom"], ["#v-to", "vidTo"]]) {
     const el = $(id); if (el) el.onchange = () => { state[key] = el.value; viewVideos(); };
@@ -241,22 +243,46 @@ function newJobModal(creators) {
 
 // ---------- preparing a video (download -> transcription -> translation): one bar with the percentage ----------
 // p = Prep.state from Python: {stage, label, step, steps, pct, detail, waiting, error}
-function prepHtml(p, compact = false) {
+function queueButtons(p, jid, compact) {
+  if (!jid || p.stage === "erro") return "";
+  const b = (q, label, title) => `<button class="btn small${q === "cancel" ? " danger" : ""}" data-q="${q}" data-jid="${jid}" title="${title}">${label}</button>`;
+  const front = p.queue > 1 ? b("front", compact ? "⤒" : "⤒ Passar na frente", "Começa assim que o vídeo atual terminar") : "";
+  return `<span class="qbtns">${front}${b("pause", compact ? "⏸" : "⏸ Pausar", "Para agora e deixa para depois (retoma de onde der)")}${b("cancel", compact ? "✕" : "Cancelar", "Para o preparo deste vídeo")}</span>`;
+}
+function prepHtml(p, compact = false, jid = null) {
   const bar = `<div class="pbar ${p.waiting ? "wait" : ""}"><i style="width:${p.pct}%"></i></div>`;
-  if (compact) return `<div class="prep-mini" title="${esc(p.detail || p.label)}">${bar}<b>${p.pct}%</b><span>${esc(p.label)}</span></div>`;
-  return `<div class="prep-head"><h3>${esc(p.label)}…</h3>${p.steps > 1 && p.step ? `<span class="muted small">etapa ${p.step} de ${p.steps}</span>` : ""}<b class="prep-pct">${p.pct}%</b></div>
+  const label = p.queue ? `Na fila · ${p.queue}º` : p.label;
+  if (compact) return `<div class="prep-mini" title="${esc(p.detail || p.label)}">${bar}<b>${p.pct}%</b><span>${esc(label)}</span>${queueButtons(p, jid, true)}</div>`;
+  return `<div class="prep-head"><h3>${esc(label)}${p.queue ? "" : "…"}</h3>${p.steps > 1 && p.step ? `<span class="muted small">etapa ${p.step} de ${p.steps}</span>` : ""}<b class="prep-pct">${p.pct}%</b></div>
     ${bar}<p class="small muted prep-detail">${esc(p.detail || "Começando…")}</p>
-    <p class="small muted">Pode usar o resto do app enquanto isso.</p>`;
+    <div class="row spread"><p class="small muted">Pode usar o resto do app enquanto isso. Os vídeos são preparados um de cada vez, na ordem da fila.</p>${queueButtons(p, jid, false)}</div>`;
+}
+// pause / cancel / move to the front (Python stops the video within a few seconds) and resume
+function bindQueue(root) {
+  $$("[data-q]", root).forEach((btn) => (btn.onclick = async (e) => {
+    e.stopPropagation();
+    const jid = +btn.dataset.jid, q = btn.dataset.q;
+    if (q === "cancel" && !confirm("Cancelar o preparo deste vídeo? O que já ficou pronto é mantido.")) return;
+    if (q === "resume") { startProcessing(jid); return state.jobId === jid ? viewJob() : viewVideos(); }
+    if (q === "front") { await call("prioritize_job", jid); return toast("Vai ser o próximo da fila."); }
+    btn.disabled = true;
+    await call("stop_job", jid, q === "pause" ? "pausado" : "cancelado");
+    toast(q === "pause" ? "Pausando… (para em alguns segundos)" : "Cancelando…");
+  }));
 }
 const QUEUED = { stage: "", label: "Na fila", step: 0, steps: 0, pct: 0, detail: "", waiting: true };
 function prepBlock() {
   const p = JOB.prep || (RUNNING[JOB.id] ? QUEUED : null);
-  if (p) return `<div class="card prep-card" data-prep="${JOB.id}">${prepHtml(p)}</div>`;
+  if (p) return `<div class="card prep-card" data-prep="${JOB.id}">${prepHtml(p, false, JOB.id)}</div>`;
+  if (JOB.status === "pausado" || JOB.status === "cancelado") return `<div class="card prep-card"><h3>${JOB.status === "pausado" ? "⏸ Preparo pausado" : "⏹ Preparo cancelado"}</h3>
+    <p class="small muted">${JOB.segments.length ? "O que já ficou pronto continua aqui." : "Ainda não foi transcrito."} Ele volta para o fim da fila (use “Passar na frente” se quiser).</p>
+    <div class="row"><button class="btn primary" data-q="resume" data-jid="${JOB.id}">▶ ${JOB.status === "pausado" ? "Retomar" : "Preparar de novo"}</button></div></div>`;
   if (JOB.status !== "falhou") return "";
   return `<div class="card prep-card fail"><h3>⚠ Não deu para preparar o vídeo</h3><p>${esc(JOB.error || "Erro desconhecido.")}</p>
     <div class="row"><button class="btn primary" data-retry>Tentar de novo</button><button class="btn" data-swap>Trocar o vídeo</button></div></div>`;
 }
 function bindPrep() {
+  bindQueue($("#main"));
   $$("[data-retry]").forEach((b) => (b.onclick = () => { startProcessing(JOB.id); viewJob(); }));
   $$("[data-swap]").forEach((b) => (b.onclick = addVideoModal));
 }
@@ -267,7 +293,7 @@ function paintPrep() {
 function onPrep(jid, st) {
   if (st && st.stage !== "erro") {
     const els = $$(`[data-prep="${jid}"]`);
-    els.forEach((el) => (el.innerHTML = prepHtml(st, el.dataset.size === "compact")));
+    els.forEach((el) => { el.innerHTML = prepHtml(st, el.dataset.size === "compact", jid); bindQueue(el); });
     if (!els.length && JOB && JOB.id === jid && state.view === "videos" && state.jobId === jid) { JOB.prep = st; paintPrep(); }
     return;
   }
@@ -276,12 +302,33 @@ function onPrep(jid, st) {
 }
 
 const RUNNING = {};
-function startProcessing(id) {
+function startProcessing(id, call_ = () => call("process_job", id)) {
   RUNNING[id] = true;
-  runTask(call("process_job", id), "Preparando o vídeo…").then((r) => {
+  runTask(call_(), "Preparando o vídeo…").then((r) => {
+    if (r.stopped) return toast(r.stopped === "pausado" ? "Vídeo pausado: retome quando quiser." : "Preparo cancelado.");
     toast(`${r.paragraphs} parágrafos prontos${r.glossary_fixes ? ` · ${r.glossary_fixes} correções do glossário` : ""}.`);
     if (r.warning) toast(r.warning, true);
-  }).catch(() => {}).finally(() => { delete RUNNING[id]; if (state.view === "videos" && state.jobId === id) viewJob(); });
+  }).catch(() => {}).finally(() => { delete RUNNING[id]; if (state.view === "videos" && state.jobId === id) viewJob(); else if (state.view === "videos" && !state.jobId) viewVideos(); });
+}
+
+// ---------- ↻ Refazer: the whole video again with the current settings (e.g. after switching to ChatGPT) ----------
+function redoModal() {
+  const hasVideo = !!(JOB.video_path || JOB.source_url);
+  const transcribed = JOB.script_pasted === 0;  // the Portuguese came from the transcription (not pasted by her)
+  const opt = (v, title, text, on) => `<label class="redo-opt"><input type="radio" name="redo" value="${v}" ${on ? "checked" : ""}><span><b>${title}</b><br><span class="muted small">${text}</span></span></label>`;
+  modal(`<h2>↻ Refazer este vídeo</h2>
+    <p class="small muted">Usa as configurações de agora (motor de tradução: <b>${esc(JOB.engine || "")}</b>). Para trocar o motor, mude em Configurações antes.</p>
+    ${opt("translate", "Só a tradução", "Traduz de novo todos os idiomas. O português fica como está.", true)}
+    ${hasVideo ? opt("transcribe", "Transcrição e tradução", "Transcreve o áudio de novo e usa essa transcrição como português (substitui o texto atual)." + (transcribed ? "" : " <b>Seu roteiro colado será trocado pela transcrição.</b>"), false) : ""}
+    ${hasVideo ? opt("retime", "Reencaixar meu português e traduzir", "Transcreve o áudio de novo só para acertar o tempo de cada parágrafo; o texto em português continua o seu.", false) : ""}
+    <p class="small txt-yellow">⚠ As traduções atuais e as marcas de “pronto / voz gerada” deste vídeo serão apagadas.</p>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn primary" id="redo-ok">Refazer</button></div>`);
+  $("#redo-ok").onclick = () => {
+    const mode = $('input[name="redo"]:checked').value;
+    closeModal();
+    startProcessing(JOB.id, () => call("redo_job", JOB.id, mode));
+    setTimeout(viewJob, 300);
+  };
 }
 
 // =====================================================================
@@ -301,7 +348,7 @@ async function viewJob() {
     <div class="row spread"><div><a class="muted small" href="#" id="back">← Vídeos</a><h1>${esc(JOB.title)}</h1>
       <p class="sub">${esc(CREATOR.name)} · <span class="pill">${esc(JOB.status)}</span> · ${n} parágrafos ·
         ${JOB.video_path ? "🎬 com vídeo" : JOB.source_url ? "🎬 vídeo na fila" : `📄 só roteiro <a href="#" id="add-video">+ adicionar vídeo</a>`}</p></div>
-      <button class="btn danger small" id="del-job">Excluir</button></div>
+      <div class="row"><button class="btn small" id="redo-job" title="Transcrever e/ou traduzir de novo com as configurações atuais">↻ Refazer…</button><button class="btn danger small" id="del-job">Excluir</button></div></div>
     <div id="prep-slot">${n ? prepBlock() : ""}</div>
     <div class="modes">
       ${langs.map((l) => `<button data-lang="${l}" class="${state.lang === l ? "active" : ""}">${esc(LANGS[l] || l)} <span class="muted">${doneOf(l)}/${n} prontos</span></button>`).join("")}
@@ -313,6 +360,7 @@ async function viewJob() {
   $("#del-job").onclick = async () => { if (confirm("Excluir este vídeo do app? (os arquivos exportados continuam na pasta)")) { await call("delete_job", JOB.id); go("videos", { jobId: null }); } };
   $$("[data-lang]").forEach((b) => (b.onclick = () => { state.lang = b.dataset.lang; viewJob(); }));
   $("#add-lang").onclick = addLanguageModal;
+  $("#redo-job").onclick = redoModal;
   if ($("#add-video")) $("#add-video").onclick = (e) => { e.preventDefault(); addVideoModal(); };
   bindPrep();
   if (!n) return renderProcessing();
@@ -367,7 +415,9 @@ const notesOf = (lang) => ((JOB.tr_notes ||= {})[lang] ||= {});
 const clearNote = (lang, id) => { delete notesOf(lang)[id]; };
 const cpsOf = (lang) => +(CREATOR.cps?.[lang] || DEFAULT_CPS[lang] || 14);
 const needs = (lang) => JOB.segments.filter((s) => s.text.trim() && !isDone(lang, s.id) && (!(trOf(lang)[s.id] || "").trim() || isStale(lang, s.id))).map((s) => s.id);
-const PLACEHOLDER = "(traduzindo…)";
+const PLACEHOLDERS = ["(traduzindo…)", "(sem tradução ainda)"];
+const placeholder = (lang) => (busy[lang] || RUNNING[JOB.id] ? PLACEHOLDERS[0] : PLACEHOLDERS[1]);
+const TR_ERR = {};  // "jobId:lang" -> {msg, engine}: last translation error, shown with "Tentar de novo"
 
 // ---------- "Traduzido + voz gerada": counts and the marker on the paragraphs already voiced ----------
 async function setDone(lang, id, on) {
@@ -453,13 +503,14 @@ function highlighter(ta, isOn) {
 
 function translateIds(lang, ids, force = false) {
   if (busy[lang]) { busy[lang] = "again"; return; }
-  busy[lang] = true; paintBusy();
+  busy[lang] = true; delete TR_ERR[`${JOB.id}:${lang}`]; paintBusy();
+  const jid = JOB.id, engine = JOB.engine;
   runTask(call("translate", JOB.id, lang, ids, force), `Adaptando para ${LANGS[lang]}…`)
     .then((r) => {
       const msg = [r?.issues ? `${r.issues} parágrafo(s) com aviso ⚠ para conferir.` : "", r?.warning || ""].filter(Boolean).join(" ");
       if (msg) toast(msg, !!r.warning);
     })
-    .catch(() => {})
+    .catch((e) => { TR_ERR[`${jid}:${lang}`] = { msg: String(e?.message || e), engine }; })
     .finally(() => {
       const again = busy[lang] === "again"; delete busy[lang]; paintBusy();
       if (again && JOB && state.lang === lang && SETTINGS.auto_translate !== false) { const ids2 = needs(lang); if (ids2.length) translateIds(lang, ids2); }
@@ -473,7 +524,22 @@ const autoTranslate = debounce(() => {
 
 function paintBusy() {
   const el = $("#tr-status"); if (!el) return;
-  el.innerHTML = busy[state.lang] ? `<span class="spin"></span> adaptando…` : `<span class="muted">${esc(JOB.engine || "")}</span>`;
+  const err = TR_ERR[`${JOB.id}:${state.lang}`];
+  el.innerHTML = busy[state.lang] ? `<span class="spin"></span> adaptando…`
+    : err ? `<span class="txt-red" title="${esc(err.msg)}">❌ não traduziu</span> <button class="btn small" id="tr-retry">Tentar de novo</button> <button class="btn small" id="tr-cfg">Configurações</button>`
+    : `<span class="muted">${esc(JOB.engine || "")}</span>`;
+  if (err) {
+    $("#tr-retry").onclick = async () => {  // reads the engine again: a setting changed meanwhile counts
+      JOB.engine = (await call("get_job", JOB.id)).engine;
+      const ids = needs(state.lang); if (ids.length) translateIds(state.lang, ids);
+    };
+    $("#tr-cfg").onclick = () => go("settings");
+  }
+  const R = $("#tr-all");  // empty paragraphs say "traduzindo" only while it is translating
+  if (R && document.activeElement !== R) {
+    const now = busy[state.lang] ? PLACEHOLDERS[0] : PLACEHOLDERS[1], old = busy[state.lang] ? PLACEHOLDERS[1] : PLACEHOLDERS[0];
+    const v = R.value.split(old).join(now); if (v !== R.value) R.value = v;
+  }
 }
 
 // pushed by Python while a translation runs
@@ -570,13 +636,16 @@ function renderWork() {
   bindToolbar(lang);
   (state.layout === "total" ? renderTotal : renderParas)(lang);
   paintBusy();
-  if (needs(lang).length && !busy[lang] && SETTINGS.auto_translate !== false && !RUNNING[JOB.id]) autoTranslate();
+  // after an error, it tries again by itself only once the engine changed (e.g. another one picked in Configurações)
+  const err = TR_ERR[`${JOB.id}:${lang}`];
+  if (err && err.engine !== JOB.engine) delete TR_ERR[`${JOB.id}:${lang}`];
+  if (needs(lang).length && !busy[lang] && SETTINGS.auto_translate !== false && !RUNNING[JOB.id] && !TR_ERR[`${JOB.id}:${lang}`]) autoTranslate();
 }
 
 // ---------- Texto total ----------
 function renderTotal(lang) {
   const name = LANGS[lang] || lang;
-  const rightText = () => JOB.segments.map((s) => (trOf(lang)[s.id] || "").trim() || PLACEHOLDER).join("\n\n");
+  const rightText = () => JOB.segments.map((s) => (trOf(lang)[s.id] || "").trim() || placeholder(lang)).join("\n\n");
   $("#area").innerHTML = `<div class="split">
       <div class="pane"><div class="pane-head">Português <span class="muted small">roteiro completo · um parágrafo por bloco</span></div>
         <div class="hl-wrap"><textarea class="big" id="pt-all" spellcheck="true">${esc(JOB.segments.map((s) => s.text).join("\n\n"))}</textarea></div></div>
@@ -629,7 +698,7 @@ function renderTotal(lang) {
       return;
     }
     const changed = {};
-    JOB.segments.forEach((s, i) => { const t = parts[i] === PLACEHOLDER ? "" : parts[i]; if (t !== (trOf(lang)[s.id] || "")) changed[s.id] = t; });
+    JOB.segments.forEach((s, i) => { const t = PLACEHOLDERS.includes(parts[i]) ? "" : parts[i]; if (t !== (trOf(lang)[s.id] || "")) changed[s.id] = t; });
     if (!Object.keys(changed).length) return;
     Object.assign(trOf(lang), changed);
     Object.keys(changed).forEach((id) => { (JOB.tr_src[lang] ||= {})[id] = seg(id).text; clearNote(lang, id); });
@@ -1033,7 +1102,7 @@ async function viewSettings() {
         <div class="muted small">Os vídeos, youtubers, leads e chaves desta tela são só desta conta.</div></div>
       <button class="btn" id="logout">Sair da conta</button></div>`
     : AUTH.configured ? "" : `<div class="card account"><div style="flex:1"><b>Login desativado</b><div class="muted small">Sem login, todos que usam este PC veem os mesmos dados. Para ativar Google, Discord e e-mail, siga “Login” no README do projeto.</div></div></div>`;
-  $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito, menos o Claude (opcional, pago por uso). As chaves ficam no Gerenciador de Credenciais do Windows.</p>
+  $("#main").innerHTML = `<h1>Configurações</h1><p class="sub">Tudo aqui é gratuito, menos o ChatGPT e o Claude (opcionais, pagos por uso). As chaves ficam no Gerenciador de Credenciais do Windows. As mudanças são salvas sozinhas.</p>
     ${conta}
     <div class="grid2"><div class="card">
       <div class="leads-moved"><div><b>Leads e e-mail</b><div class="muted small">Chave do YouTube, Gmail, quais canais procurar e o modelo do e-mail ficam agora na tela Leads, no botão ⚙ ao lado de “Buscar leads agora”.</div></div><button class="btn small" id="go-leads-set">Abrir</button></div>
@@ -1047,16 +1116,20 @@ async function viewSettings() {
         <select data-k="whisper_device" style="flex:1">${[["auto", "placa de vídeo se der"], ["cuda", "só placa de vídeo"], ["cpu", "só processador"]].map(([v, t]) => `<option value="${v}" ${v === s.whisper_device ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     </div>
     <div class="card"><h2>Tradução adaptada</h2>
-      <label>Motor de tradução <span class="pill">em uso: ${esc(r.engine)}</span></label>
-      <select data-k="translate_engine">${[["auto", "Automático: Gemini se tiver chave, senão Claude, senão Google Tradutor"], ["gemini", "Gemini (grátis, adapta gírias e tempo)"], ["claude", "Claude (pago por uso, adapta gírias e tempo)"], ["ollama", "Ollama no próprio PC (offline)"], ["google", "Google Tradutor (literal, sem chave)"]].map(([v, t]) => `<option value="${v}" ${v === s.translate_engine ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <label>Motor de tradução <span class="pill" id="engine-now">em uso: ${esc(r.engine)}</span></label>
+      <select data-k="translate_engine">${[["auto", "Automático: o primeiro com chave (ChatGPT, Gemini, Claude)"], ["openai", "ChatGPT (pago por uso, adapta gírias e tempo)"], ["gemini", "Gemini (chave grátis, adapta gírias e tempo)"], ["claude", "Claude (pago por uso, adapta gírias e tempo)"], ["ollama", "Ollama no próprio PC (offline, mais lento)"]].map(([v, t]) => `<option value="${v}" ${v === (s.translate_engine === "google" ? "auto" : s.translate_engine) ? "selected" : ""}>${t}</option>`).join("")}</select>
       <label>Revisão cruzada</label>
-      <select data-k="review_engine">${[["auto", "Automático: outro motor revisa (Claude ↔ Gemini) se tiver as duas chaves"], ["gemini", "Gemini revisa"], ["claude", "Claude revisa"], ["ollama", "Ollama revisa"], ["off", "Sem revisão (mais rápido, gasta menos)"]].map(([v, t]) => `<option value="${v}" ${v === (s.review_engine || "auto") ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <div class="muted small">Antes de traduzir, o app monta um guia do vídeo (termos, gírias e tom). Cada fala vem em versões de tamanhos diferentes e o app escolhe a que cabe no tempo. Depois, outro motor revisa e as falas reprovadas são refeitas com o motivo. O que não ficar certo aparece com ⚠.</div>
-      ${keyField("gemini_api_key", "Chave grátis do Gemini", "aistudio.google.com/apikey → “Create API key” (conta Google, sem cartão).")}
-      ${keyField("anthropic_api_key", "Chave da API do Claude (opcional, paga por uso)", "platform.claude.com → API Keys. Com as duas chaves, um motor traduz e o outro revisa.")}
-      <div class="grid2"><div><label>Modelo do Gemini</label><input data-k="gemini_model" value="${esc(s.gemini_model)}"></div>
-        <div><label>Modelo do Claude</label><input data-k="claude_model" value="${esc(s.claude_model || "claude-opus-5-5")}"></div></div>
-      <div class="grid2"><div><label>Modelo do Ollama</label><input data-k="ollama_model" value="${esc(s.ollama_model)}"></div><div></div></div>
+      <select data-k="review_engine">${[["auto", "Automático: outro motor revisa se tiver chave (com um motor só, sem revisão)"], ["openai", "ChatGPT revisa"], ["gemini", "Gemini revisa"], ["claude", "Claude revisa"], ["ollama", "Ollama revisa"], ["off", "Sem revisão (mais rápido, gasta menos)"]].map(([v, t]) => `<option value="${v}" ${v === (s.review_engine || "auto") ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <div class="muted small">Antes de traduzir, o app monta um guia do vídeo (termos, gírias e tom). Os parágrafos vão em blocos ao mesmo tempo; cada fala vem em versões de tamanhos diferentes e o app escolhe a que cabe no tempo. Com duas chaves, outro motor revisa e as falas reprovadas são refeitas. O que não ficar certo aparece com ⚠.</div>
+      ${keyField("openai_api_key", "Chave da API do ChatGPT (paga por uso)", "platform.openai.com → API keys → “Create new secret key”. A API é cobrada à parte da assinatura ChatGPT Plus/Pro: precisa de crédito em platform.openai.com → Billing.")}
+      ${keyField("gemini_api_key", "Chave grátis do Gemini", "aistudio.google.com/apikey → “Create API key” (conta Google, sem cartão). O Gemini sempre precisa dela, mesmo no plano grátis.")}
+      ${keyField("anthropic_api_key", "Chave da API do Claude (opcional, paga por uso)", "platform.claude.com → API Keys.")}
+      <div class="grid2"><div><label>Modelo do ChatGPT</label><input data-k="openai_model" value="${esc(s.openai_model || "gpt-6.2-sol")}"></div>
+        <div><label>Modelo do Gemini</label><input data-k="gemini_model" value="${esc(s.gemini_model)}"></div></div>
+      <div class="grid2"><div><label>Modelo do Claude</label><input data-k="claude_model" value="${esc(s.claude_model || "claude-opus-5-5")}"></div>
+        <div><label>Modelo do Ollama</label><input data-k="ollama_model" value="${esc(s.ollama_model)}"></div></div>
+      <label>Blocos traduzidos ao mesmo tempo</label>
+      <select data-k="translate_parallel" data-num>${[[1, "1 (mais lento, para limites baixos da API)"], [2, "2"], [4, "4 (recomendado)"], [6, "6 (mais rápido, se a API permitir)"]].map(([v, t]) => `<option value="${v}" ${v === (+s.translate_parallel || 4) ? "selected" : ""}>${t}</option>`).join("")}</select>
       <label class="checkline" style="margin:12px 0 0 !important"><input type="checkbox" data-k="auto_translate" ${s.auto_translate !== false ? "checked" : ""}> Readaptar sozinho quando eu mudar o português</label>
       <div class="row" style="margin-top:10px"><button class="btn small" id="test-tr">Testar tradução</button><span class="small" id="test-out"></span></div>
       <p class="muted small" style="margin-top:18px">Dados do app: ${esc(r.data_dir)}</p>
@@ -1071,19 +1144,24 @@ async function viewSettings() {
     try { const t = await call("test_translation"); $("#test-out").innerHTML = `✅ ${esc(t.engine)}: “${esc(t.sample)}”${t.note ? `<div class="txt-yellow">⚠ ${esc(t.note)}</div>` : ""}`; }
     catch (e) { $("#test-out").textContent = "❌ " + (e.message || e); }
   };
-  $("#save-set").onclick = async () => {
+  const saveAll = async (quiet) => {
     const out = {};
     $$("[data-k]").forEach((el) => {
       let v = el.value;
-      if (el.type === "number") v = +v;
+      if (el.type === "number" || el.dataset.num !== undefined) v = +v;
       if (el.type === "checkbox") v = el.checked;
       if (el.dataset.lines !== undefined) v = v.split("\n").map((x) => x.trim()).filter(Boolean);
       out[el.dataset.k] = v;
     });
     const secrets = Object.fromEntries($$("[data-secret]").map((el) => [el.dataset.secret, el.value.trim()]));
     const res = await call("save_settings", out, secrets);
-    SETTINGS = res.settings; applyHighlight(); applyTheme(); toast("Configurações salvas."); viewSettings();
+    SETTINGS = res.settings; applyHighlight(); applyTheme();
+    if (quiet) { const p = $("#engine-now"); if (p) p.textContent = "em uso: " + res.engine; toast("Salvo · tradução: " + res.engine); }
+    else { toast("Configurações salvas."); viewSettings(); }
   };
+  $("#save-set").onclick = () => saveAll(false);
+  // a changed choice counts right away: the next translation (or ↻ Readaptar) already uses it
+  $$("#main [data-k], #main [data-secret]").forEach((el) => el.addEventListener("change", () => saveAll(!el.dataset.secret)));
 }
 
 // ---------- updates ----------

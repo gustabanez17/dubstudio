@@ -1,6 +1,6 @@
 """Dubbing translation: adapted to timing and slang, not literal.
 
-Pipeline for one language (gemini, claude or ollama):
+Pipeline for one language (openai = ChatGPT, gemini, claude or ollama):
   1. Video guide ("bíblia"): one call reads the whole Portuguese script and writes a guide with summary, tone,
      terms, names and slang for the target language. Cached per script (see api._bible).
   2. Adaptation: every request carries the guide, the whole script (with the lines already adapted) and the
@@ -12,12 +12,16 @@ Pipeline for one language (gemini, claude or ollama):
      fits, the model is asked for shorter ones (twice at most); what still doesn't fit is reported.
   5. Cross review: another engine (Claude <-> Gemini when both have keys) checks meaning, naturalness and
      the guide. Rejected lines are redone with the reviewer's reason, timed again and checked once more.
-"google" (no key) is Google Translate: literal, no adaptation, timing only reported.
+Blocks of lines run in parallel (settings "translate_parallel"), so a 10-minute video takes about as long as a
+few blocks instead of all of them one after the other. There is no literal fallback (Google Translate was
+removed: it does not adapt slang); with no engine configured, translating stops with what to configure.
 """
 import hashlib
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
@@ -26,10 +30,14 @@ from .languages import names
 
 PT_CPS = 14.0  # Brazilian Portuguese speaking rate, used when there is no video timing
 
-ENGINES = ("gemini", "claude", "ollama")
-LABELS = {"gemini": "Gemini", "claude": "Claude", "ollama": "Ollama local", "google": "Google Tradutor"}
-SECRET = {"gemini": "gemini_api_key", "claude": "anthropic_api_key"}
+ENGINES = ("openai", "gemini", "claude", "ollama")
+AUTO_ORDER = ("openai", "gemini", "claude")  # "auto": the first one with a key
+LABELS = {"openai": "ChatGPT", "gemini": "Gemini", "claude": "Claude", "ollama": "Ollama local"}
+SECRET = {"openai": "openai_api_key", "gemini": "gemini_api_key", "claude": "anthropic_api_key"}
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
+NO_ENGINE = ("Nenhuma IA de tradução configurada. Em Configurações → Tradução adaptada, cole a chave do ChatGPT "
+             "(platform.openai.com) ou a chave grátis do Gemini (aistudio.google.com/apikey).")
 # models whose refusals can be re-run on another model by the API itself ("fallbacks")
 _CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
 
@@ -46,28 +54,30 @@ def _has(engine):
 
 
 def engine_name():
+    """The engine to translate with now (read on every call, so a changed setting counts on the next try).
+    None when "auto" finds no key: adapt() then stops with NO_ENGINE."""
     eng = config.load_settings().get("translate_engine", "auto")
-    if eng == "auto":
-        return next((e for e in ("gemini", "claude") if _has(e)), "google")
+    if eng not in ENGINES:  # "auto", or "google" saved by older versions (Google Translate was removed)
+        return next((e for e in AUTO_ORDER if _has(e)), None)
     return eng
 
 
 def review_engine_name():
-    """Who reviews: preferably another company's model than the one that translated."""
+    """Who reviews. "auto": another engine with a key (a different company's model catches different mistakes);
+    with a single engine there is no review, since the same model reviewing itself doubled the time for little gain."""
     eng = engine_name()
     choice = config.load_settings().get("review_engine", "auto")
-    if choice == "off" or eng == "google":
+    if choice == "off" or not eng:
         return None
-    if choice != "auto":
+    if choice in ENGINES:
         return choice
-    other = {"gemini": "claude", "claude": "gemini", "ollama": "gemini"}[eng]
-    return other if _has(other) else eng
+    return next((e for e in AUTO_ORDER if e != eng and _has(e)), None)
 
 
 def engine_label():
     eng = engine_name()
-    if eng == "google":
-        return "Google Tradutor (literal)"
+    if not eng:
+        return "nenhuma IA configurada"
     rev = review_engine_name()
     label = f"{LABELS[eng]} (adaptada)"
     if rev:
@@ -76,15 +86,75 @@ def engine_label():
 
 
 # ------------------------------------------------------------------ engines
+def _openai(system, user, schema):
+    """ChatGPT through the OpenAI API (Responses API, plain HTTP: no extra library in the installed app).
+    The API is billed apart from a ChatGPT Plus/Pro subscription: the key comes from platform.openai.com."""
+    key = config.get_secret("openai_api_key")
+    if not key:
+        raise RuntimeError("Falta a chave da API do ChatGPT: crie em platform.openai.com → API keys e cole em "
+                           "Configurações → Tradução adaptada.")
+    s = config.load_settings()
+    model = s.get("openai_model") or DEFAULT_OPENAI_MODEL
+    body = {"model": model, "instructions": system, "input": user, "max_output_tokens": 16000,
+            "reasoning": {"effort": s.get("openai_effort") or "low"},
+            "text": {"format": {"type": "json_schema", "name": "resposta", "strict": True, "schema": schema}}}
+    for attempt in range(4):
+        try:
+            r = requests.post("https://api.openai.com/v1/responses", json=body, timeout=300,
+                              headers={"Authorization": f"Bearer {key}"})
+        except requests.ConnectionError:
+            raise RuntimeError("Sem conexão com a API do ChatGPT.") from None
+        err = {}
+        if r.status_code >= 400:
+            try:
+                err = r.json().get("error") or {}
+            except ValueError:
+                err = {}
+        code = str(err.get("code") or err.get("type") or "")
+        if r.status_code == 429 and "insufficient_quota" not in code and attempt < 3:
+            time.sleep(min(float(r.headers.get("retry-after") or 10), 60))
+            continue
+        if r.status_code in (500, 502, 503) and attempt < 3:
+            time.sleep(5)
+            continue
+        if r.status_code == 401:
+            raise RuntimeError("Chave do ChatGPT inválida. Confira em Configurações → Tradução adaptada.")
+        if "insufficient_quota" in code:
+            raise RuntimeError("A conta da API do ChatGPT está sem crédito. A API é cobrada à parte da assinatura "
+                               "ChatGPT Plus/Pro: adicione crédito em platform.openai.com → Billing.")
+        if r.status_code == 404 or code == "model_not_found":
+            raise RuntimeError(f"Modelo do ChatGPT não encontrado ou sem acesso: {model}. Confira o nome em "
+                               "Configurações → Tradução adaptada.")
+        if r.status_code == 429:
+            raise RuntimeError("Limite de uso da API do ChatGPT atingido por agora. Tente de novo em alguns minutos.")
+        if r.status_code >= 400:
+            raise RuntimeError(f"ChatGPT recusou o pedido ({r.status_code}): {err.get('message') or r.text[:200]}")
+        data = r.json()
+        if data.get("status") == "incomplete":
+            raise FormatError("resposta cortada no meio")
+        texts = []
+        for out in data.get("output") or []:
+            for c in out.get("content") or [] if out.get("type") == "message" else []:
+                if c.get("type") == "refusal":
+                    raise FormatError("o ChatGPT recusou este trecho")
+                if c.get("type") == "output_text":
+                    texts.append(c.get("text") or "")
+        return "".join(texts)
+    raise RuntimeError("ChatGPT indisponível no momento.")
+
+
 def _gemini(system, user, schema):
     key = config.get_secret("gemini_api_key")
     if not key:
-        raise RuntimeError("Configure a chave grátis do Gemini em Configurações.")
+        raise RuntimeError("O Gemini precisa de uma chave (é grátis): crie em aistudio.google.com/apikey e cole em "
+                           "Configurações → Tradução adaptada. Ou escolha outro motor lá.")
     model = config.load_settings().get("gemini_model") or "gemini-2.5-flash"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gen = {"responseMimeType": "application/json", "temperature": 0.7}
+    if model.startswith("gemini-2.5-flash"):
+        gen["thinkingConfig"] = {"thinkingBudget": 0}  # translating doesn't need it, and it made each call slow
     body = {"systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
+            "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
     for attempt in range(4):
         r = requests.post(url, json=body, headers={"x-goog-api-key": key}, timeout=180)
         if r.status_code in (429, 503) and attempt < 3:
@@ -156,7 +226,7 @@ def _claude(system, user, schema):
     return next((b.text for b in r.content if b.type == "text"), "")
 
 
-CALLS = {"gemini": _gemini, "ollama": _ollama, "claude": _claude}
+CALLS = {"openai": _openai, "gemini": _gemini, "ollama": _ollama, "claude": _claude}
 
 
 def _load_json(text):
@@ -374,12 +444,22 @@ class _Job:
         self.lang, self.creator, self.script, self.done = lang, creator or {}, script, done
         self.bible, self.cps, self.engine, self.reviewer, self.progress = bible, cps, engine, reviewer, progress
         self.issues, self.warning = {}, ""
+        self._lock = threading.Lock()  # blocks run in parallel: `done` grows while other blocks read it
+
+    def written(self):
+        """Snapshot of the lines already adapted (safe to read while other blocks are running)."""
+        with self._lock:
+            return dict(self.done)
+
+    def add_written(self, texts):
+        with self._lock:
+            self.done.update(texts)
 
     def _user(self, items, header, notes=None):
         now = {str(i["id"]) for i in items}
         return (f"VIDEO GUIDE:\n{_guide_text(self.bible)}\n\n"
                 f"FULL SCRIPT ('>>' marks the lines of this request; '=>' is the {_lang(self.lang)} already written):\n"
-                f"{_script_block(self.script, self.done, now, _context_limit(self.engine))}\n\n"
+                f"{_script_block(self.script, self.written(), now, _context_limit(self.engine))}\n\n"
                 f"{header}\n{_lines_payload(items, self.cps, notes)}")
 
     def write(self, items, header="LINES TO ADAPT:", notes=None):
@@ -427,7 +507,7 @@ class _Job:
             return {}
         by_id = {str(i["id"]): i for i in items if str(i["id"]) in texts}
         system = REVIEW_SYSTEM.format(lang=_lang(self.lang), creator=_creator_block(self.creator))
-        done = {**self.done, **texts}
+        done = {**self.written(), **texts}
 
         def user(ids):
             rows = [{"id": k, "pt": by_id[k]["text"], "line": texts[k]} for k in ids]
@@ -470,49 +550,47 @@ class _Job:
         return texts
 
 
-def adapt(items, lang, creator, context=None, progress=lambda m: None, on_chunk=lambda d: None, chunk=18,
+def parallel_blocks(engine):
+    """How many blocks of lines are sent at once. Ollama runs on this PC's own GPU: one at a time."""
+    if engine == "ollama":
+        return 1
+    try:
+        n = int(config.load_settings().get("translate_parallel") or 4)
+    except (TypeError, ValueError):
+        n = 4
+    return max(1, min(n, 8))
+
+
+def adapt(items, lang, creator, context=None, progress=lambda m: None, on_chunk=lambda d: None, chunk=12,
           script=None, bible=None, cps=None):
     """items: [{id, text, ideal, max}] (seconds) -> {"texts": {id: text}, "issues": {id: reason}, "warning": str}.
-    script: every paragraph [{id, text}] (defaults to the items); context: {id: translation already made}."""
+    script: every paragraph [{id, text}] (defaults to the items); context: {id: translation already made}.
+    Blocks of `chunk` lines run in parallel; each one is saved (on_chunk) as soon as it is ready."""
     eng = engine_name()
+    if not eng:
+        raise RuntimeError(NO_ENGINE)
     cps = cps or 15.0
     script = script or [{"id": i["id"], "text": i["text"]} for i in items]
     done = {str(k): v for k, v in (context or {}).items() if v and v.strip()}
-    out, issues = {}, {}
-    if eng == "google":
-        for n, it in enumerate(items, 1):
-            progress(f"Traduzindo {n}/{len(items)}…")
-            k = str(it["id"])
-            out[k] = literal(it["text"], lang)
-            if speech.fits(out[k], it, lang, cps) == "vermelho":
-                issues[k] = "longa para o tempo (o Google Tradutor não adapta: encurte à mão)"
-            if n % 10 == 0 or n == len(items):
-                on_chunk({k: out[k] for k in list(out)[-10:]})
-        return {"texts": out, "issues": issues, "warning": ""}
-
+    out = {}
     job = _Job(lang, creator, script, done, bible or {}, cps, eng, review_engine_name(), progress)
-    for start in range(0, len(items), chunk):
-        part = items[start:start + chunk]
-        progress(f"Adaptando para {names().get(lang, lang)}… {start + len(part)}/{len(items)}")
-        texts = job.chunk(part)
-        out.update(texts)
-        job.done.update(texts)
-        on_chunk(texts)
+    parts = [items[i:i + chunk] for i in range(0, len(items), chunk)]
+    name = names().get(lang, lang)
+    progress(f"Adaptando para {name}… 0/{len(items)}")
+    with ThreadPoolExecutor(max_workers=min(parallel_blocks(eng), len(parts)) or 1) as pool:
+        futures = {pool.submit(job.chunk, part): part for part in parts}
+        try:
+            for fut in as_completed(futures):
+                texts = fut.result()  # an engine error (no key, no credit…) stops the whole translation
+                out.update(texts)
+                job.add_written(texts)
+                on_chunk(texts)
+                progress(f"Adaptando para {name}… {sum(len(p) for f, p in futures.items() if f.done())}/{len(items)}")
+        except BaseException:
+            for f in futures:
+                f.cancel()  # blocks not started yet are dropped; the running ones finish and are discarded
+            raise
     return {"texts": out, "issues": job.issues, "warning": job.warning}
-
-
-# ------------------------------------------------------------------ Google Translate (no key)
-GT_CODES = {"zh": "zh-CN", "pt-PT": "pt", "fil": "tl", "no": "no"}
-
-
-def literal(text, lang):
-    """Google Translate without a key (literal)."""
-    if not text.strip():
-        return ""
-    r = requests.get("https://translate.googleapis.com/translate_a/single", timeout=30, params={
-        "client": "gtx", "sl": "pt", "tl": GT_CODES.get(lang, lang), "dt": "t", "q": text})
-    r.raise_for_status()
-    return "".join(part[0] for part in r.json()[0] if part and part[0]).strip()
 
 
 def test():

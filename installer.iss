@@ -50,6 +50,7 @@ Source: "{#Src}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs create
 [InstallDelete]
 ; a reinstall replaces the program files completely (old libraries never mix with new ones)
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\backend"
 
 [Icons]
 Name: "{autoprograms}\Dubstudio"; Filename: "{app}\dubstudio.exe"

@@ -26,11 +26,19 @@ Abra o arquivo e siga o instalador (não precisa ser administrador). Depois, o p
 No Premiere: **Arquivo → Importar** o `.xml`, importe também o `.srt` e arraste para a timeline. Depois é soltar cada áudio do ElevenLabs no início do marcador correspondente.
 
 ### Tradução
-Em Configurações → *Tradução adaptada*:
-- **Gemini** (recomendado, grátis): chave em aistudio.google.com/apikey. É o que adapta gírias e tempo.
+Em Configurações → *Tradução adaptada* (as mudanças são salvas sozinhas e valem na próxima tradução):
+- **ChatGPT** (pago, por uso): chave em platform.openai.com → API keys. A API é cobrada à parte da assinatura ChatGPT Plus/Pro (precisa de crédito em *Billing*). Modelo padrão `gpt-6.2-sol`, editável.
+- **Gemini** (grátis): a chave é obrigatória mesmo no plano grátis, em aistudio.google.com/apikey.
 - **Claude** (pago, por uso): chave em console.anthropic.com. Precisa do instalador novo (biblioteca `anthropic`); quem só recebeu a atualização automática vê um aviso pedindo para reinstalar.
 - **Ollama**: modelo rodando no próprio PC, offline (ollama.com; ex.: `ollama pull qwen2.5:7b`).
-- **Google Tradutor**: sem chave, mas literal. É o que o app usa se nada estiver configurado.
+- No automático, o app usa o primeiro com chave: ChatGPT, Gemini, Claude. Sem nenhuma chave, ele avisa o que configurar (o Google Tradutor foi removido: traduzia ao pé da letra e perdia as gírias).
+- Os parágrafos vão em blocos de 12, vários ao mesmo tempo (*Blocos traduzidos ao mesmo tempo*, padrão 4): um vídeo de 10 minutos leva o tempo de poucos blocos, não de todos em sequência.
+
+Se a tradução falhar (ex.: falta a chave), o lado traduzido mostra **❌ não traduziu** com **Tentar de novo**; depois de trocar o motor em Configurações, ele tenta de novo sozinho.
+
+### Fila de preparo e Refazer
+- Os vídeos são preparados **um de cada vez**, na ordem em que foram criados. Cada um mostra a posição na fila e os botões **⏸ Pausar**, **Cancelar** e **⤒ Passar na frente**. Um vídeo pausado fica com **▶ Retomar** (volta para o fim da fila). Ao pausar no meio, o download continua de onde parou; a transcrição recomeça; os parágrafos já traduzidos ficam.
+- **↻ Refazer…** (na tela do vídeo) faz de novo com as configurações atuais: só a tradução, transcrição e tradução, ou reencaixar o seu português no tempo e traduzir. Apaga as traduções e as marcas de pronto daquele vídeo.
 
 Como a adaptação funciona:
 1. **Guia do vídeo**: antes de traduzir, o motor lê o roteiro inteiro e monta um guia (resumo, tom, termos e nomes que não se traduzem). Fica guardado e só é refeito quando o roteiro muda.

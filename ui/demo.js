@@ -1,6 +1,6 @@
 // Demo mode: when the page is opened in a normal browser (no pywebview), install an in-memory
 // fake backend with sample data so the UI can be previewed. The desktop app never uses this.
-// Translation here is Google Tradutor (literal); in the app it is adapted by the configured engine.
+// Translation here is a simple machine translation (demo only); in the app it is adapted by the configured AI.
 (function () {
   setTimeout(() => {
     if (window.pywebview) return;
@@ -95,7 +95,7 @@
     window.pywebview = { api: {
       get_settings: async () => ({ settings: db.settings, secrets: { youtube_api_key: false, gmail_app_password: false, gemini_api_key: false },
         languages: { en: "Inglês", es: "Espanhol", fr: "Francês", de: "Alemão", it: "Italiano", ja: "Japonês" },
-        default_cps: { en: 15, es: 15.5, fr: 15, de: 14.5, it: 15, ja: 7.5 }, engine: "Google Tradutor (literal) — demo", data_dir: "(demo)", version: "demo" }),
+        default_cps: { en: 15, es: 15.5, fr: 15, de: 14.5, it: 15, ja: 7.5 }, engine: "ChatGPT (adaptada) — demo", data_dir: "(demo)", version: "demo" }),
       save_settings: async (s) => { Object.assign(db.settings, s); return window.pywebview.api.get_settings(); },
       // the demo account is always Gustavo (gustavo@exemplo.com), whatever was typed at login
       auth_status: async () => { const p = sessionStorage.getItem("demoUser"); return { configured: true, user: p ? demoUser(JSON.parse(p).provider) : null }; },
@@ -113,7 +113,7 @@
         progress("Instalando…"); await new Promise((r) => setTimeout(r, 400)); return { version: "1.0.2" };
       }),
       restart: async () => { location.reload(); return true; },
-      test_translation: async () => ({ engine: "Google Tradutor (literal)", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
+      test_translation: async () => ({ engine: "ChatGPT (adaptada) — demo", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
       list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator_id: j.creator_id, creator: (db.creators.find((c) => c.id === j.creator_id) || {}).name, status: j.status, phrases: j.segments.length,
         updated_at: j.updated_at, done_at: j.done_at || "", ...progressOf(j),
         languages: Object.fromEntries(Object.entries(j.translations).map(([l, tr]) => [l, Object.values(tr).filter((x) => x.trim()).length])) }))
@@ -122,7 +122,7 @@
       save_creator: async (c) => { if (c.id) Object.assign(db.creators.find((x) => x.id === c.id), c); else db.creators.push({ ...c, id: db.creators.length + 1, cps: {} }); return c.id || db.creators.length; },
       delete_creator: async () => true,
       set_cps: async (cid, lang, v) => { db.creators.find((c) => c.id === cid).cps[lang] = v; return true; },
-      get_job: async (id) => ({ ...clone(job(id)), slots: slotsOf(job(id).segments), engine: "Google Tradutor (literal) — demo" }),
+      get_job: async (id) => ({ ...clone(job(id)), slots: slotsOf(job(id).segments), engine: "ChatGPT (adaptada) — demo" }),
       create_job: async (cid, title, src, script, langs) => {
         const paras = (script || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
         if (!paras.length) { alert("Demo: aqui não dá para baixar/transcrever vídeo. Cole um roteiro para testar a tradução."); throw new Error("Demo: cole um roteiro."); }
@@ -133,6 +133,10 @@
         return id;
       },
       process_job: async (id) => task(async () => ({ paragraphs: job(id).segments.length, glossary_fixes: 0, warning: "" })),
+      redo_job: async (id) => task(async () => ({ paragraphs: job(id).segments.length, glossary_fixes: 0, warning: "" })),
+      stop_job: async (id, kind) => { job(id).status = kind; return true; },
+      prioritize_job: async () => true,
+      queue_info: async () => ({ queue: [], active: [] }),
       attach_source: async () => { throw new Error("Demo: adicionar vídeo só no app instalado."); },
       read_script_file: async () => "",
       delete_job: async (id) => { db.jobs = db.jobs.filter((j) => j.id !== id); return true; },

@@ -387,3 +387,13 @@ td.c-av .ch-av { width: 38px; height: 38px; font-size: 14px; }
 .ls-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .leads-moved { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; }
 .leads-start { display: flex; gap: 12px; align-items: center; border-color: var(--accent); }
+
+/* preparation queue: pause / cancel / move to the front */
+.qbtns { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.prep-mini .qbtns { margin-left: 6px; }
+.prep-mini .qbtns .btn { padding: 2px 7px; font-size: 12px; line-height: 1.3; }
+.prep-card .row.spread { align-items: center; gap: 12px; }
+/* ↻ Refazer options */
+.redo-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.redo-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.redo-opt input { margin-top: 3px; width: auto; }

@@ -65,7 +65,8 @@ MIGRATIONS = [("jobs", "translations", "TEXT DEFAULT '{}'"), ("jobs", "parts_don
               ("jobs", "bible", "TEXT DEFAULT '{}'"), ("jobs", "tr_notes", "TEXT DEFAULT '{}'"),
               ("jobs", "error", "TEXT DEFAULT ''"),  # why the last preparation failed (status "falhou")
               ("creators", "avatar", "TEXT DEFAULT ''"), ("leads", "avatar", "TEXT DEFAULT ''"),  # channel photo URL
-              ("leads", "email_hidden", "INTEGER")]  # 1: business e-mail behind YouTube's "não sou um robô"; NULL: not checked  # why the last preparation failed (status "falhou")
+              ("leads", "email_hidden", "INTEGER"),  # 1: business e-mail behind YouTube's "não sou um robô"; NULL: not checked
+              ("jobs", "script_pasted", "INTEGER")]  # 1: Portuguese pasted by her; 0: it came from the transcription; NULL: older video
 
 _conn = None
 _conn_path = None

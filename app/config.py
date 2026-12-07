@@ -41,13 +41,16 @@ def _service():
     return f"{APP_NAME}:{PROFILE}" if PROFILE else APP_NAME
 
 
-SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key", "anthropic_api_key"]
+SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key", "anthropic_api_key", "openai_api_key"]
 
 DEFAULT_SETTINGS = {
     "whisper_model": "large-v3",
     "whisper_device": "auto",          # auto | cuda | cpu
-    "translate_engine": "auto",        # auto | gemini | claude | ollama | google
-    "review_engine": "auto",           # auto (another company's model when it has a key) | gemini | claude | ollama | off
+    "translate_engine": "auto",        # auto (ChatGPT, else Gemini, else Claude: the first with a key) | openai | gemini | claude | ollama
+    "review_engine": "auto",           # auto (another engine with a key, else none) | openai | gemini | claude | ollama | off
+    "translate_parallel": 4,           # blocks of lines sent to the AI at the same time
+    "openai_model": "gpt-6.2-sol",
+    "openai_effort": "low",            # reasoning effort: low is enough to adapt lines and keeps it fast
     "gemini_model": "gemini-2.5-flash",
     "claude_model": "claude-opus-5-5",
     "claude_effort": "high",           # low | medium | high | xhigh | max
