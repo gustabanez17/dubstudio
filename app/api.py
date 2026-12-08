@@ -19,7 +19,7 @@ import webbrowser
 from datetime import date
 from pathlib import Path
 
-from . import align, auth, avatars, config, db, errors, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
+from . import align, auth, avatars, config, db, diag, errors, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
 from .languages import default_cps, names
 from .version import VERSION
 
@@ -128,6 +128,7 @@ class Api:
         self._active = set()      # job ids being prepared right now
         self._stop = {}           # job id -> "pausado" | "cancelado" asked for
         self._qcond = threading.Condition()
+        diag.install()
 
     # ---------------- infra ----------------
     def _js(self, code):
@@ -258,6 +259,16 @@ class Api:
     def test_translation(self):
         return translator.test()
 
+    # ---------------- diagnóstico ----------------
+    def diagnostics(self, page_log=None):
+        """Text for the Diagnóstico button (app/diag.py): version, setup, queue and the last errors."""
+        window = "Rust (Tauri)" if hasattr(self._window, "restart") else ("pywebview" if self._window else "?")
+        queue = self.queue_info()
+        return diag.report(page_log, extra={
+            "Janela": window,
+            "Fila de preparo": ", ".join(f"vídeo {q}" for q in queue.get("queue", [])) or "vazia",
+            "Logado": "sim" if config.PROFILE else "não"})
+
     # ---------------- updates ----------------
     def check_update(self):
         return updater.check()
@@ -316,14 +327,25 @@ class Api:
         return True
 
     # ---------------- jobs ----------------
+    BUSY = ("na fila", "baixando vídeo", "transcrevendo", "traduzindo")
+
+    def _interrupted(self, job):
+        """A video left mid-preparation when the app closed shows as paused: ▶ Retomar goes on from where it stopped
+        (translated paragraphs and a finished transcription are kept; they are not asked of the API again)."""
+        if job and job.get("status") in self.BUSY and job["id"] not in self._queue:
+            db.update_job(job["id"], status="pausado")
+            job["status"] = "pausado"
+        return job
+
     def list_jobs(self):
         jobs = db.list_jobs()
         for j in jobs:
+            self._interrupted(j)
             j["prep"] = self._prep.get(j["id"])  # None: not being prepared in this session
         return jobs
 
     def get_job(self, jid):
-        job = db.get_job(jid)
+        job = self._interrupted(db.get_job(jid))
         job["prep"] = self._prep.get(jid)
         job["slots"] = script_tools.slots(job["segments"])
         job["engine"] = translator.engine_label()

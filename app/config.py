@@ -41,6 +41,10 @@ def _service():
     return f"{APP_NAME}:{PROFILE}" if PROFILE else APP_NAME
 
 
+# Gemini models Google shut down (gemini-2.5-flash: Dec 1, 2026); a saved one is read as the default instead
+RETIRED_GEMINI = {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.0-flash-lite",
+                  "gemini-1.5-flash", "gemini-1.5-pro"}
+
 SECRET_KEYS = ["youtube_api_key", "gmail_app_password", "gemini_api_key", "anthropic_api_key", "openai_api_key"]
 
 DEFAULT_SETTINGS = {
@@ -51,7 +55,7 @@ DEFAULT_SETTINGS = {
     "translate_parallel": 4,           # blocks of lines sent to the AI at the same time
     "openai_model": "gpt-6.2-sol",
     "openai_effort": "low",            # reasoning effort: low is enough to adapt lines and keeps it fast
-    "gemini_model": "gemini-2.5-flash",
+    "gemini_model": "gemini-3.8-flash",  # empty or retired: translator.gemini_model() picks; a 404 switches it
     "claude_model": "claude-opus-5-5",
     "claude_effort": "high",           # low | medium | high | xhigh | max
     "ollama_url": "http://localhost:11434",
@@ -88,6 +92,8 @@ def load_settings() -> dict:
             data.update(json.loads(SETTINGS_PATH.read_text(encoding="utf-8")))
         except json.JSONDecodeError:
             pass
+    if data.get("gemini_model") in RETIRED_GEMINI:  # saved by an older version: Google answers 404 for it now
+        data["gemini_model"] = DEFAULT_SETTINGS["gemini_model"]
     return data
 
 

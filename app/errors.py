@@ -45,7 +45,18 @@ RULES = [  # (pieces of the original message, lowercase) -> message
 
 
 def friendly(e: BaseException) -> str:
-    """Message for the person using the app. Messages the app already wrote in Portuguese pass through."""
+    """Message for the person using the app. Messages the app already wrote in Portuguese pass through.
+    Every error that goes through here is also written to the log of the Diagnóstico button (app/diag.py)."""
+    msg = _friendly(e)
+    try:
+        from . import diag
+        diag.record(e, msg)
+    except Exception:  # noqa: BLE001 - logging must never hide the error itself
+        pass
+    return msg
+
+
+def _friendly(e: BaseException) -> str:
     if isinstance(e, ImportError):
         quoted = re.findall(r"'([^']+)'", str(e))
         root = (getattr(e, "name", None) or (quoted[0] if quoted else "?")).split(".")[0]

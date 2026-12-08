@@ -143,36 +143,124 @@ def _openai(system, user, schema):
     raise RuntimeError("ChatGPT indisponível no momento.")
 
 
+GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_GEMINI_MODEL = config.DEFAULT_SETTINGS["gemini_model"]
+# best first: when the chosen model is gone (Google retires them: gemini-2.5-flash answered 404 from Dec 2026),
+# the app asks Google which models this key can use and takes the first of these, else the newest "flash"
+GEMINI_PREFERRED = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+GEMINI_RETIRED = config.RETIRED_GEMINI
+_gemini_lock = threading.Lock()
+_gemini_no_level = set()  # models that refused thinkingLevel: asked again without it
+
+
+def gemini_model():
+    """The Gemini model to use: the one in Settings, unless it is a retired one saved by an older version."""
+    m = (config.load_settings().get("gemini_model") or "").strip()
+    return DEFAULT_GEMINI_MODEL if not m or m in GEMINI_RETIRED else m
+
+
+def _gemini_error(r):
+    try:
+        return (r.json().get("error") or {}).get("message") or ""
+    except ValueError:
+        return r.text[:200]
+
+
+def gemini_models(key):
+    """Names of the models this key can generate text with (Google's list), newest first as Google sends them."""
+    r = requests.get(f"{GEMINI_API}/models", params={"pageSize": 200}, headers={"x-goog-api-key": key}, timeout=30)
+    if not r.ok:
+        raise RuntimeError(f"Gemini: não deu para ver os modelos disponíveis ({r.status_code}): {_gemini_error(r)}")
+    return [m["name"].split("/")[-1] for m in r.json().get("models") or []
+            if "generateContent" in (m.get("supportedGenerationMethods") or [])]
+
+
+def _version(name):
+    return tuple(int(x) for x in re.findall(r"\d+", name.split("-")[1] if "-" in name else "")[:2]) or (0,)
+
+
+def pick_gemini_model(available):
+    """Best available model for translating: a preferred one, else the newest stable "flash" (not lite)."""
+    for m in GEMINI_PREFERRED:
+        if m in available:
+            return m
+    flash = [m for m in available if re.fullmatch(r"gemini-\d+(\.\d+)?-flash(-lite)?", m)]
+    flash.sort(key=lambda m: (_version(m), not m.endswith("-lite")), reverse=True)
+    return flash[0] if flash else None
+
+
+def _switch_gemini_model(key, gone):
+    """The model answered 404: choose another one this key has, save it in Settings and log the change."""
+    from . import diag
+    with _gemini_lock:
+        current = gemini_model()
+        if current != gone:  # another block already switched
+            return current
+        new = pick_gemini_model([m for m in gemini_models(key) if m != gone])
+        if not new:
+            raise RuntimeError(f"O modelo do Gemini {gone} não existe mais e a sua chave não tem outro modelo de "
+                               "texto disponível. Confira em aistudio.google.com.")
+        config.save_settings({"gemini_model": new})
+        diag.note(f"Gemini: o modelo {gone} não existe mais (404); trocado sozinho para {new}.")
+        return new
+
+
 def _gemini(system, user, schema):
     key = config.get_secret("gemini_api_key")
     if not key:
         raise RuntimeError("O Gemini precisa de uma chave (é grátis): crie em aistudio.google.com/apikey e cole em "
                            "Configurações → Tradução adaptada. Ou escolha outro motor lá.")
-    model = config.load_settings().get("gemini_model") or "gemini-2.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    gen = {"responseMimeType": "application/json", "temperature": 0.7}
-    if model.startswith("gemini-2.5-flash"):
-        gen["thinkingConfig"] = {"thinkingBudget": 0}  # translating doesn't need it, and it made each call slow
-    body = {"systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
-    for attempt in range(4):
-        r = requests.post(url, json=body, headers={"x-goog-api-key": key}, timeout=180)
-        if r.status_code in (429, 503) and attempt < 3:
-            wait = 20
+    model, switched, attempt = gemini_model(), False, 0
+    while True:
+        gen = {"responseMimeType": "application/json", "temperature": 0.7}
+        if model.startswith("gemini-2.5-flash") and not model.endswith("-lite"):
+            gen["thinkingConfig"] = {"thinkingBudget": 0}  # translating doesn't need it, and it made each call slow
+        elif not model.startswith("gemini-2.") and model not in _gemini_no_level:
+            gen["thinkingConfig"] = {"thinkingLevel": "low"}  # newer models think by default: slower, not better here
+        body = {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
+        try:
+            r = requests.post(f"{GEMINI_API}/models/{model}:generateContent", json=body,
+                              headers={"x-goog-api-key": key}, timeout=180)
+        except requests.ConnectionError:
+            raise RuntimeError("Sem conexão com o Gemini (internet).") from None
+        msg = "" if r.ok else _gemini_error(r)
+        daily = r.status_code == 429 and "PerDay" in r.text  # the day's free quota is over: waiting won't help
+        if r.status_code in (429, 500, 502, 503) and not daily and attempt < 3:  # per-minute limit or busy: wait
+            attempt += 1
             m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
-            if m:
-                wait = int(m.group(1)) + 1
-            time.sleep(min(wait, 60))
+            time.sleep(min(int(m.group(1)) + 1 if m else 20, 60))
             continue
-        if r.status_code == 400 and "API key" in r.text:
-            raise RuntimeError("Chave do Gemini inválida. Confira em Configurações.")
+        if r.status_code == 404 and not switched:
+            model, switched = _switch_gemini_model(key, model), True
+            continue
+        if r.status_code == 400 and "thinking" in msg.lower() and "thinkingConfig" in gen:
+            _gemini_no_level.add(model)
+            continue
+        if r.status_code in (400, 401, 403) and ("api key" in msg.lower() or "api_key" in msg.lower()):
+            raise RuntimeError("Chave do Gemini inválida ou bloqueada. Crie outra em aistudio.google.com/apikey e cole "
+                               f"em Configurações. (Google: {msg[:160]})")
+        if r.status_code == 403:
+            raise RuntimeError(f"O Google recusou a chave do Gemini (403): {msg[:200]}")
+        if r.status_code == 404:
+            raise RuntimeError(f"Modelo do Gemini não encontrado: {model}. Apague o campo Modelo do Gemini em "
+                               f"Configurações para o app escolher sozinho. (Google: {msg[:160]})")
+        if daily:
+            raise RuntimeError("Acabou o limite grátis do dia do Gemini. Ele volta por volta das 5h (Brasília). "
+                               f"(Google: {msg[:160]})")
         if r.status_code == 429:
-            raise RuntimeError("Limite grátis do Gemini atingido por agora. Tente de novo em alguns minutos.")
-        r.raise_for_status()
+            raise RuntimeError("Limite por minuto do Gemini atingido. Tente de novo em instantes ou use 1 ou 2 blocos "
+                               f"ao mesmo tempo em Configurações → Tradução adaptada. (Google: {msg[:160]})")
+        if r.status_code >= 400:
+            raise RuntimeError(f"Gemini recusou o pedido ({r.status_code}, modelo {model}): {msg[:200]}")
         cand = (r.json().get("candidates") or [{}])[0]
+        if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"):
+            raise FormatError("o Gemini bloqueou este trecho")
+        if cand.get("finishReason") == "MAX_TOKENS":
+            raise FormatError("resposta cortada no meio")
         parts = cand.get("content", {}).get("parts") or []
-        return "".join(p.get("text", "") for p in parts)
-    raise RuntimeError("Gemini indisponível no momento.")
+        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
 
 def _ollama(system, user, schema):

@@ -28,13 +28,18 @@ No Premiere: **Arquivo → Importar** o `.xml`, importe também o `.srt` e arras
 ### Tradução
 Em Configurações → *Tradução adaptada* (as mudanças são salvas sozinhas e valem na próxima tradução):
 - **ChatGPT** (pago, por uso): chave em platform.openai.com → API keys. A API é cobrada à parte da assinatura ChatGPT Plus/Pro (precisa de crédito em *Billing*). Modelo padrão `gpt-6.2-sol`, editável.
-- **Gemini** (grátis): a chave é obrigatória mesmo no plano grátis, em aistudio.google.com/apikey.
+- **Gemini** (grátis): a chave é obrigatória mesmo no plano grátis, em aistudio.google.com/apikey. Modelo padrão `gemini-3.8-flash`. Quando o Google desliga um modelo (o `gemini-2.5-flash` passou a responder 404 em dezembro de 2026), o app pergunta ao Google quais modelos a chave tem, troca sozinho para o melhor e salva; o campo *Modelo do Gemini* vazio também deixa o app escolher.
 - **Claude** (pago, por uso): chave em console.anthropic.com. Precisa do instalador novo (biblioteca `anthropic`); quem só recebeu a atualização automática vê um aviso pedindo para reinstalar.
 - **Ollama**: modelo rodando no próprio PC, offline (ollama.com; ex.: `ollama pull qwen2.5:7b`).
 - No automático, o app usa o primeiro com chave: ChatGPT, Gemini, Claude. Sem nenhuma chave, ele avisa o que configurar (o Google Tradutor foi removido: traduzia ao pé da letra e perdia as gírias).
 - Os parágrafos vão em blocos de 12, vários ao mesmo tempo (*Blocos traduzidos ao mesmo tempo*, padrão 4): um vídeo de 10 minutos leva o tempo de poucos blocos, não de todos em sequência.
 
 Se a tradução falhar (ex.: falta a chave), o lado traduzido mostra **❌ não traduziu** com **Tentar de novo**; depois de trocar o motor em Configurações, ele tenta de novo sozinho.
+
+A tradução fica **salva no PC** (no banco de dados da conta) bloco a bloco, conforme cada um termina, e cada edição sua é salva em seguida (o que ainda estiver esperando é salvo ao minimizar ou fechar a janela). Ao abrir o app de novo, o vídeo aparece com a última versão sem chamar a API: só vão para a IA os parágrafos sem tradução ou cujo português mudou. O guia do vídeo também fica guardado. Um vídeo que estava sendo preparado quando o app fechou aparece como **⏸ Pausado**; **▶ Retomar** continua de onde parou.
+
+### Diagnóstico
+O botão **Diagnóstico** (na barra lateral, em todas as telas, e na tela de login) copia um texto para colar numa conversa com quem está ajudando: versão, motor e modelos em uso, quais chaves estão salvas (só *sim/não*, nunca a chave), a fila de preparo, os últimos erros do app com o detalhe técnico e os erros que a tela mostrou. Os erros ficam em `%APPDATA%\DubStudio\logs\erros.log`; chaves, tokens, e-mails e o nome do usuário do Windows são mascarados antes de gravar.
 
 ### Fila de preparo e Refazer
 - Os vídeos são preparados **um de cada vez**, na ordem em que foram criados. Cada um mostra a posição na fila e os botões **⏸ Pausar**, **Cancelar** e **⤒ Passar na frente**. Um vídeo pausado fica com **▶ Retomar** (volta para o fim da fila). Ao pausar no meio, o download continua de onde parou; a transcrição recomeça; os parágrafos já traduzidos ficam.

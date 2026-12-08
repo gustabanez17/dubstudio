@@ -34,7 +34,7 @@
     };
     const db = {
       settings: { leads_per_day: 10, part_size: 12, portfolio_files: [], gmail_address: "", sender_name: "", whisper_model: "large-v3", whisper_device: "auto",
-        translate_engine: "auto", gemini_model: "gemini-2.5-flash", ollama_model: "qwen2.5:7b", auto_translate: true,
+        translate_engine: "auto", gemini_model: "gemini-3.8-flash", ollama_model: "qwen2.5:7b", auto_translate: true,
         leads_min_subscribers: 50000, leads_query_terms: ["roblox", "minecraft"], leads_exclude_words: ["react", "cortes"],
         email_template_subject: "Dublagem do seu canal para outros idiomas", email_template_body: "Olá, {canal}!\n\n...", last_leads_run: "2099-01-01" },
       creators: [{ id: 1, name: "Youtuber Exemplo (demo)", channel_url: "https://www.youtube.com/@exemplo", languages: ["en", "es"], cps: {},
@@ -113,6 +113,8 @@
         progress("Instalando…"); await new Promise((r) => setTimeout(r, 400)); return { version: "1.0.2" };
       }),
       restart: async () => { location.reload(); return true; },
+      diagnostics: async (pageLog) => ["Dubstudio — diagnóstico (demo)", "Versão demo", "", "Erros do app:", "  (nenhum)", "",
+        `Erros da tela (${(pageLog || []).length}):`, ...(pageLog || []).map((l) => "  " + l)].join("\n"),
       test_translation: async () => ({ engine: "ChatGPT (adaptada) — demo", sample: await gtx("E aí galera, bora que hoje o vídeo tá insano!", "en") }),
       list_jobs: async () => db.jobs.map((j) => ({ id: j.id, title: j.title, creator_id: j.creator_id, creator: (db.creators.find((c) => c.id === j.creator_id) || {}).name, status: j.status, phrases: j.segments.length,
         updated_at: j.updated_at, done_at: j.done_at || "", ...progressOf(j),

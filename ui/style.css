@@ -332,6 +332,9 @@ td.langs { line-height: 1.9; }
 .theme-btn:hover { background: #ffffff12; color: #eeeaf7; }
 .theme-btn svg { width: 16px; height: 16px; flex: none; }
 .theme-btn + .me { margin-top: 10px; } .theme-btn ~ .taskbox { margin-top: 10px; }
+.theme-btn + .diag-btn { margin-top: 8px; } .diag-btn + .me { margin-top: 10px; }
+.login-diag { margin-top: 16px; opacity: .75; } .login-diag:hover { opacity: 1; }
+body.locked #modal, body.locked #toast { z-index: 50; }  /* Diagnóstico and errors above the login screen */
 
 /* foto do canal (Youtubers e Leads): cabe no espaço da linha; sem foto, a inicial */
 .ch-av { position: relative; display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%;

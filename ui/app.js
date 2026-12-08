@@ -4,6 +4,17 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (t) => { const m = Math.floor(t / 60), s = (t % 60).toFixed(1).padStart(4, "0"); return `${String(m).padStart(2, "0")}:${s}`; };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+// edits wait a moment before being saved; when the window is hidden or closed, what is still waiting is saved now
+const PENDING_SAVES = new Set();
+const debounceSave = (fn, ms) => {
+  let t, last;
+  const run = () => { clearTimeout(t); PENDING_SAVES.delete(run); return fn(...last); };
+  return (...a) => { last = a; clearTimeout(t); PENDING_SAVES.add(run); t = setTimeout(run, ms); };
+};
+const flushSaves = () => [...PENDING_SAVES].forEach((run) => { try { run(); } catch (e) { /* saving the rest */ } });
+window.addEventListener("pagehide", flushSaves);
+window.addEventListener("beforeunload", flushSaves);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushSaves(); });
 let api, LANGS = {}, DEFAULT_CPS = {}, SETTINGS = {};
 // set by the open video screen (Texto total / Parágrafos); reset by go() when it closes
 let refreshTranslations = () => {}, repaintMarks = () => {};
@@ -30,9 +41,20 @@ function runTask(promiseOfId, label) {
   });
 }
 async function call(fn, ...args) {
-  try { return await api[fn](...args); } catch (e) { toast(e.message || String(e), true); throw e; }
+  try { return await api[fn](...args); } catch (e) { pageLog(`${fn}: ${e.message || e}`); toast(e.message || String(e), true); throw e; }
 }
+// errors the page saw, for the Diagnóstico button (the app's own errors are in its log, see app/diag.py)
+const PAGE_LOG = [];
+const DIAG_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`;
+function pageLog(msg) {
+  const t = new Date().toLocaleTimeString("pt-BR");
+  if (PAGE_LOG.length && PAGE_LOG[PAGE_LOG.length - 1].endsWith(msg)) return;  // the same error shown twice
+  PAGE_LOG.push(`${t} ${String(msg).slice(0, 600)}`); if (PAGE_LOG.length > 80) PAGE_LOG.shift();
+}
+window.addEventListener("error", (e) => pageLog(`erro na tela: ${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => pageLog(`erro na tela: ${e.reason?.message || e.reason}`));
 function toast(msg, err = false) {
+  if (err) pageLog(`aviso: ${msg}`);
   const el = $("#toast"); el.textContent = msg; el.className = "toast" + (err ? " err" : "");
   clearTimeout(el._t); el._t = setTimeout(() => el.classList.add("hidden"), err ? 9000 : 3500);
 }
@@ -446,6 +468,7 @@ function applyTheme() {
 }
 lightQuery.addEventListener("change", () => { if (themeMode() === "system") applyTheme(); });
 $("#theme-btn").onclick = toggleTheme;
+$("#diag-btn").onclick = diagnostics;
 applyTheme();
 async function toggleTheme() {
   const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
@@ -684,14 +707,14 @@ function renderTotal(lang) {
   ["click", "keyup"].forEach((ev) => { L.addEventListener(ev, track(L)); R.addEventListener(ev, track(R)); });
   info();
 
-  L.addEventListener("input", debounce(async () => {
+  L.addEventListener("input", debounceSave(async () => {
     const texts = L.value.split(/\n+/).map((p) => p.trim()).filter(Boolean);
     const structural = await saveScript(texts);
     if (structural && document.activeElement !== R) R.value = rightText();
     repaintMarks();
     info();
   }, 1000));
-  R.addEventListener("input", debounce(async () => {
+  R.addEventListener("input", debounceSave(async () => {
     const parts = R.value.split(/\n+/).map((p) => p.trim()).filter(Boolean);
     if (parts.length !== JOB.segments.length) {
       $("#info").innerHTML = `<span class="txt-yellow">⚠ O português tem ${JOB.segments.length} parágrafos e a tradução ${parts.length}. Mantenha um parágrafo por bloco para salvar.</span>`;
@@ -738,7 +761,7 @@ function renderParas(lang) {
   $$(".prow textarea").forEach((t) => { grow(t); t.addEventListener("input", () => grow(t)); });
   $("#hide-done").onchange = (e) => { state.hideDone = e.target.checked; renderParas(lang); paintBusy(); };
 
-  const ptSave = debounce(async () => {
+  const ptSave = debounceSave(async () => {
     const texts = JOB.segments.flatMap((s) => { const ta = $(`[data-pt="${s.id}"]`); return (ta ? ta.value : s.text).split(/\n+/); });
     const structural = await saveScript(texts);
     if (structural) { renderParas(lang); paintBusy(); } else JOB.segments.forEach((s) => paint(s.id));
@@ -752,7 +775,7 @@ function renderParas(lang) {
     const id = t.dataset.tr;
     t.addEventListener("input", () => {
       trOf(lang)[id] = t.value; (JOB.tr_src[lang] ||= {})[id] = seg(id).text; clearNote(lang, id); paint(id);
-      (trSave[id] ||= debounce(() => call("save_translations", JOB.id, lang, { [id]: trOf(lang)[id] }), 600))();
+      (trSave[id] ||= debounceSave(() => call("save_translations", JOB.id, lang, { [id]: trOf(lang)[id] }), 600))();
     });
     t.addEventListener("keydown", (e) => keyNav(e, t, "[data-tr]", +id));
   });
@@ -1249,9 +1272,11 @@ function showLogin(msg = "") {
         <button class="login-btn email" id="lg-email">${ICONS.email}<span>Entrar com e-mail</span></button>
       </div>
       <div class="login-msg ${msg ? "" : "hidden"}" id="login-msg">${esc(msg)}</div>
+      <button class="btn small login-diag" id="lg-diag" title="Copia os erros recentes para enviar a quem está ajudando">${DIAG_ICON} Diagnóstico</button>
     </div>`;
   $$("[data-p]", el).forEach((b) => (b.onclick = () => oauthLogin(b.dataset.p)));
   $("#lg-email").onclick = emailForm;
+  $("#lg-diag").onclick = diagnostics;
 }
 function loginWaiting(text, onCancel) {
   $("#login-body").innerHTML = `<div class="login-wait"><span class="spin"></span> ${esc(text)}</div>
@@ -1318,4 +1343,26 @@ async function startApp() {
     await call("save_settings", { last_leads_run: today }, {});
     runTask(call("find_leads"), "Buscando os leads de hoje…").then((res) => toast("Leads do dia: " + res.message)).catch(() => {});
   }
+}
+
+// ---------- Diagnóstico ----------
+// On every screen (sidebar, and the login screen): gathers the app's error log, its setup (never a key) and the
+// errors this page saw, copies it and shows it, to paste in a chat with whoever is helping.
+async function diagnostics() {
+  let text;
+  try { text = await api.diagnostics(PAGE_LOG); }
+  catch (e) { text = `Dubstudio — diagnóstico (só da tela: o app não respondeu: ${e.message || e})
+
+` + (PAGE_LOG.join("\n") || "(nenhum erro na tela)"); }
+  let copied = false;
+  try { await api.copy_text(text); copied = true; }
+  catch (e) { try { await navigator.clipboard.writeText(text); copied = true; } catch (e2) { /* shown below to copy by hand */ } }
+  modal(`<h2>Diagnóstico</h2>
+    <p class="muted small">${copied ? "✅ Copiado. Cole na conversa com quem está ajudando (Ctrl+V)." : "Selecione o texto abaixo e copie (Ctrl+A, Ctrl+C)."}
+      Não vai nenhuma chave nem senha: só se cada chave está salva ou não.</p>
+    <textarea id="diag-text" readonly style="width:100%;height:340px;font-family:Consolas,monospace;font-size:12px">${esc(text)}</textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="diag-copy">Copiar de novo</button><button class="btn primary" id="diag-close">Fechar</button></div>`);
+  $("#diag-close").onclick = closeModal;
+  $("#diag-copy").onclick = async () => { const ta = $("#diag-text"); ta.select(); try { await api.copy_text(text); } catch (e) { document.execCommand("copy"); } toast("Diagnóstico copiado."); };
+  if (copied) toast("Diagnóstico copiado.");
 }
