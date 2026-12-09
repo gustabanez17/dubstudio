@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -150,14 +151,40 @@ DEFAULT_GEMINI_MODEL = config.DEFAULT_SETTINGS["gemini_model"]
 GEMINI_PREFERRED = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite",
                     "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
 GEMINI_RETIRED = config.RETIRED_GEMINI
+GEMINI_TIMEOUT = 180  # seconds for one answer; a slower one is asked again (Google is sometimes very slow)
 _gemini_lock = threading.Lock()
-_gemini_no_level = set()  # models that refused thinkingLevel: asked again without it
+_gemini_levels = {}   # model -> thinkingLevel it accepts ("minimal", "low" or None), learned from its 400s
+_gemini_spent = {}    # model -> day (Pacific time) its free daily quota ran out; the quota is per model
+_gemini_extra = {}    # day -> model used while the chosen one is out of quota that day
+
+
+def _quota_day():
+    """Google's free daily quota resets at midnight Pacific time (about 5h in Brasília)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    except Exception:  # noqa: BLE001 - no tz database (Windows without tzdata): Pacific standard time
+        return (datetime.now(timezone.utc) - timedelta(hours=8)).date().isoformat()
+
+
+def _spent(model):
+    return _gemini_spent.get(model) == _quota_day()
 
 
 def gemini_model():
     """The Gemini model to use: the one in Settings, unless it is a retired one saved by an older version."""
     m = (config.load_settings().get("gemini_model") or "").strip()
     return DEFAULT_GEMINI_MODEL if not m or m in GEMINI_RETIRED else m
+
+
+def _active_gemini_model():
+    """The chosen model, or the one standing in for it today when its free quota of the day is over."""
+    m = gemini_model()
+    if _spent(m):
+        extra = _gemini_extra.get(_quota_day())
+        if extra and not _spent(extra):
+            return extra
+    return m
 
 
 def _gemini_error(r):
@@ -206,27 +233,76 @@ def _switch_gemini_model(key, gone):
         return new
 
 
+def _gemini_out_of_quota(key, model):
+    """`model` used up its free requests of the day. Each model has its own daily quota, so the translation goes
+    on with another model of the key until the quota comes back (not saved in Settings: tomorrow the chosen model
+    is used again). -> the model to use now, or None when every one is out for today."""
+    from . import diag
+    with _gemini_lock:
+        day = _quota_day()
+        _gemini_spent[model] = day
+        extra = _gemini_extra.get(day)
+        if extra and not _spent(extra):  # another block already moved on
+            return extra
+        try:
+            available = [m for m in gemini_models(key) if not _spent(m)]
+        except Exception:  # noqa: BLE001 - can't list: try the usual ones
+            available = [m for m in GEMINI_PREFERRED if not _spent(m)]
+        new = pick_gemini_model(available)
+        if not new:
+            return None
+        _gemini_extra[day] = new
+        diag.note(f"Gemini: acabou a cota grátis do dia do {model}; seguindo com {new} até ela voltar (5h).")
+        return new
+
+
+def _thinking(model):
+    """Least thinking the model accepts: translating doesn't need it, and thinking makes every answer slower."""
+    if model.startswith("gemini-2."):
+        return {"thinkingBudget": 0} if model.startswith("gemini-2.5-flash") and not model.endswith("-lite") else None
+    if model not in _gemini_levels:  # gemini-3.8-flash, the 4.x and the "pro" ones have no "minimal"
+        _gemini_levels[model] = "low" if re.search(r"gemini-(3\.8|[4-9])|pro", model) else "minimal"
+    level = _gemini_levels[model]
+    return {"thinkingLevel": level} if level else None
+
+
+def _gemini_refused_level(model):
+    """A 400 about thinking: one level more (minimal -> low), else no thinkingConfig at all."""
+    _gemini_levels[model] = "low" if _gemini_levels.get(model) == "minimal" else None
+
+
 def _gemini(system, user, schema):
     key = config.get_secret("gemini_api_key")
     if not key:
         raise RuntimeError("O Gemini precisa de uma chave (é grátis): crie em aistudio.google.com/apikey e cole em "
                            "Configurações → Tradução adaptada. Ou escolha outro motor lá.")
-    model, switched, attempt = gemini_model(), False, 0
+    model, switched, attempt, slow = _active_gemini_model(), False, 0, 0
     while True:
         gen = {"responseMimeType": "application/json", "temperature": 0.7}
-        if model.startswith("gemini-2.5-flash") and not model.endswith("-lite"):
-            gen["thinkingConfig"] = {"thinkingBudget": 0}  # translating doesn't need it, and it made each call slow
-        elif not model.startswith("gemini-2.") and model not in _gemini_no_level:
-            gen["thinkingConfig"] = {"thinkingLevel": "low"}  # newer models think by default: slower, not better here
+        thinking = _thinking(model)
+        if thinking:
+            gen["thinkingConfig"] = thinking
         body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}
         try:
             r = requests.post(f"{GEMINI_API}/models/{model}:generateContent", json=body,
-                              headers={"x-goog-api-key": key}, timeout=180)
+                              headers={"x-goog-api-key": key}, timeout=GEMINI_TIMEOUT)
+        except requests.Timeout:
+            slow += 1
+            if slow < 2:  # one slow answer happens; ask again
+                continue
+            raise RuntimeError(f"O Gemini ({model}) demorou mais de {GEMINI_TIMEOUT // 60} minutos para responder, duas "
+                               "vezes. A internet está ok: o servidor do Google está lento agora. Tente de novo em "
+                               "alguns minutos.") from None
         except requests.ConnectionError:
             raise RuntimeError("Sem conexão com o Gemini (internet).") from None
         msg = "" if r.ok else _gemini_error(r)
-        daily = r.status_code == 429 and "PerDay" in r.text  # the day's free quota is over: waiting won't help
+        daily = r.status_code == 429 and "PerDay" in r.text  # the day's free quota of this model is over
+        if daily:
+            nxt = _gemini_out_of_quota(key, model)
+            if nxt:
+                model, attempt = nxt, 0
+                continue
         if r.status_code in (429, 500, 502, 503) and not daily and attempt < 3:  # per-minute limit or busy: wait
             attempt += 1
             m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
@@ -236,7 +312,7 @@ def _gemini(system, user, schema):
             model, switched = _switch_gemini_model(key, model), True
             continue
         if r.status_code == 400 and "thinking" in msg.lower() and "thinkingConfig" in gen:
-            _gemini_no_level.add(model)
+            _gemini_refused_level(model)
             continue
         if r.status_code in (400, 401, 403) and ("api key" in msg.lower() or "api_key" in msg.lower()):
             raise RuntimeError("Chave do Gemini inválida ou bloqueada. Crie outra em aistudio.google.com/apikey e cole "
@@ -247,7 +323,9 @@ def _gemini(system, user, schema):
             raise RuntimeError(f"Modelo do Gemini não encontrado: {model}. Apague o campo Modelo do Gemini em "
                                f"Configurações para o app escolher sozinho. (Google: {msg[:160]})")
         if daily:
-            raise RuntimeError("Acabou o limite grátis do dia do Gemini. Ele volta por volta das 5h (Brasília). "
+            raise RuntimeError("Acabou o limite grátis do dia do Gemini em todos os modelos da sua chave. Ele volta "
+                               "por volta das 5h (Brasília); o que já foi traduzido fica salvo. Para não esperar, "
+                               "escolha outro motor em Configurações → Tradução adaptada. "
                                f"(Google: {msg[:160]})")
         if r.status_code == 429:
             raise RuntimeError("Limite por minuto do Gemini atingido. Tente de novo em instantes ou use 1 ou 2 blocos "

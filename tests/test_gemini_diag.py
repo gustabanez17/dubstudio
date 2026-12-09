@@ -31,7 +31,8 @@ OK = {"candidates": [{"content": {"parts": [{"text": '{"ok": 1}'}]}, "finishReas
 @pytest.fixture
 def gemini_key(profile, monkeypatch):
     monkeypatch.setattr(config, "get_secret", lambda name: "AIzaFAKE-test-key-000000000000" if name == "gemini_api_key" else "")
-    translator._gemini_no_level.clear()
+    for cache in (translator._gemini_levels, translator._gemini_spent, translator._gemini_extra):
+        cache.clear()
 
 
 def test_a_retired_model_saved_by_an_old_version_is_not_used(gemini_key):
@@ -96,8 +97,85 @@ def test_model_that_refuses_thinking_level_is_asked_again_without_it(gemini_key,
 def test_gemini_errors_say_what_happened(gemini_key, monkeypatch, status, message, extra, expected):
     r = Resp(status, {"error": {"message": message, "details": extra}})
     monkeypatch.setattr(translator.requests, "post", lambda *a, **k: r)
+    monkeypatch.setattr(translator.requests, "get", lambda *a, **k: Resp(200, {"models": []}))
     with pytest.raises(RuntimeError, match=expected):
         translator._gemini("s", "u", {})
+
+
+DAILY = {"error": {"code": 429, "message": "You exceeded your current quota", "status": "RESOURCE_EXHAUSTED",
+                   "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}
+MODELS = {"models": [{"name": f"models/{m}", "supportedGenerationMethods": ["generateContent"]}
+                     for m in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")]}
+
+
+def test_daily_quota_of_one_model_goes_on_with_another_until_it_comes_back(gemini_key, monkeypatch):
+    posted, out = [], {"gemini-3.8-flash"}
+
+    def post(url, json=None, headers=None, timeout=None):
+        model = url.split("/models/")[1].split(":")[0]
+        posted.append(model)
+        return Resp(429, DAILY) if model in out else Resp(200, OK)
+
+    monkeypatch.setattr(translator.requests, "post", post)
+    monkeypatch.setattr(translator.requests, "get", lambda *a, **k: Resp(200, MODELS))
+    assert translator._gemini("s", "u", {}) == '{"ok": 1}'
+    assert posted == ["gemini-3.8-flash", "gemini-3.6-flash"]
+    translator._gemini("s", "u", {})  # the next blocks go straight to the stand-in model
+    assert posted[-1] == "gemini-3.6-flash"
+    assert config.load_settings()["gemini_model"] == "gemini-3.8-flash"  # tomorrow the chosen one is used again
+    assert "gemini-3.6-flash" in "\n".join(diag.tail())
+
+    out.update({"gemini-3.6-flash", "gemini-3.5-flash-lite"})  # every model of the key is out for today
+    with pytest.raises(RuntimeError, match="todos os modelos"):
+        translator._gemini("s", "u", {})
+    monkeypatch.setattr(translator, "_quota_day", lambda: "2099-01-01")  # a new day: back to the chosen model
+    out.clear()
+    translator._gemini("s", "u", {})
+    assert posted[-1] == "gemini-3.8-flash"
+
+
+def test_least_thinking_each_model_accepts(gemini_key, monkeypatch):
+    levels = []
+
+    def post(url, json=None, headers=None, timeout=None):
+        level = json["generationConfig"].get("thinkingConfig", {}).get("thinkingLevel")
+        levels.append(level)
+        if level == "minimal":
+            return Resp(400, {"error": {"message": "thinking level MINIMAL is not supported for this model"}})
+        return Resp(200, OK)
+
+    monkeypatch.setattr(translator.requests, "post", post)
+    config.save_settings({"gemini_model": "gemini-3.5-flash-lite"})
+    translator._gemini("s", "u", {})
+    translator._gemini("s", "u", {})
+    assert levels == ["minimal", "low", "low"]  # learned once
+    config.save_settings({"gemini_model": "gemini-3.8-flash"})
+    translator._gemini("s", "u", {})
+    assert levels[-1] == "low"  # 3.8-flash has no "minimal": not even tried
+
+
+def test_a_slow_answer_is_asked_again_and_is_not_called_no_internet(gemini_key, monkeypatch):
+    import requests
+    calls = []
+
+    def post(url, json=None, headers=None, timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise requests.ReadTimeout("Read timed out. (read timeout=180)")
+        return Resp(200, OK)
+
+    monkeypatch.setattr(translator.requests, "post", post)
+    assert translator._gemini("s", "u", {}) == '{"ok": 1}' and len(calls) == 2
+
+    def always_slow(*a, **k):
+        raise requests.ReadTimeout("Read timed out. (read timeout=180)")
+
+    monkeypatch.setattr(translator.requests, "post", always_slow)
+    with pytest.raises(RuntimeError, match="demorou") as e:
+        translator._gemini("s", "u", {})
+    assert "conexão" not in errors.friendly(e.value)
+    shown = errors.friendly(requests.ReadTimeout("HTTPSConnectionPool(host='x', port=443): Read timed out."))
+    assert "demorou demais" in shown and "Sem conexão" not in shown
 
 
 def test_errors_shown_go_to_the_log_without_keys_or_emails(profile):

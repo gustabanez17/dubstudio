@@ -32,6 +32,9 @@ RULES = [  # (pieces of the original message, lowercase) -> message
     (("http error 403",), "O YouTube recusou o download (erro 403). Tente de novo em alguns minutos, ou: " + GET_FILE),
     (("too many requests", "http error 429"),
      "O serviço recusou por excesso de pedidos seguidos. Espere alguns minutos e tente de novo."),
+    (("read timed out", "readtimeout"),
+     "O serviço demorou demais para responder (a internet está ok: o servidor do outro lado está lento). "
+     "Tente de novo em alguns minutos."),
     (("getaddrinfo failed", "failed to resolve", "name or service not known", "network is unreachable",
       "max retries exceeded", "connection aborted", "connection reset", "connectionerror", "timed out",
       "no route to host", "temporary failure in name resolution"),
