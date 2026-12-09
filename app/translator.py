@@ -3,15 +3,15 @@
 Pipeline for one language (openai = ChatGPT, gemini, claude or ollama):
   1. Video guide ("bíblia"): one call reads the whole Portuguese script and writes a guide with summary, tone,
      terms, names and slang for the target language. Cached per script (see api._bible).
-  2. Adaptation: every request carries the guide, the whole script (with the lines already adapted) and the
-     lines to adapt now. Each line comes back in 2-3 versions, from most complete to shortest. Lines are
-     written from the Portuguese, never padded to fill time.
+  2. Translation: every request carries the guide, the whole script (with the lines already translated) and the
+     lines to translate now. Every word that is said is translated: nothing is cut, summarized or added, even
+     when the line ends up longer than its time (the creator wants it complete; a literal line is acceptable).
   3. Structure check: every requested id must come back exactly once with text. Missing lines are asked
      again (only those); lines still missing are reported, never dropped silently.
-  4. Timing in code: app/speech.py measures each version and picks the longest one that fits. When none
-     fits, the model is asked for shorter ones (twice at most); what still doesn't fit is reported.
-  5. Cross review: another engine (Claude <-> Gemini when both have keys) checks meaning, naturalness and
-     the guide. Rejected lines are redone with the reviewer's reason, timed again and checked once more.
+  4. Timing in code: app/speech.py measures each line; one that passes the limit is kept whole and gets a note
+     (it is never shortened: v1.0.7 and older cut lines to fit and lost what was said).
+  5. Cross review: another engine (Claude <-> Gemini when both have keys) checks that nothing was left out,
+     the meaning and the guide. Rejected lines are redone with the reviewer's reason, timed again and checked once more.
 Blocks of lines run in parallel (settings "translate_parallel"), so a 10-minute video takes about as long as a
 few blocks instead of all of them one after the other. There is no literal fallback (Google Translate was
 removed: it does not adapt slang); with no engine configured, translating stops with what to configure.
@@ -43,7 +43,6 @@ NO_ENGINE = ("Nenhuma IA de tradução configurada. Em Configurações → Tradu
 _CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
 
 MAX_TRIES = 3        # structure check: asks for missing lines up to 2 more times
-SHORTEN_ROUNDS = 2   # timing: asks for shorter versions up to 2 times
 
 
 class FormatError(RuntimeError):
@@ -460,32 +459,32 @@ Use only what is in the script. At most 25 terms and 25 slang entries.
 {creator}
 Answer only with JSON: {{"summary": "", "tone": "", "terms": [{{"pt": "", "tr": "", "note": ""}}], "slang": [{{"pt": "", "tr": ""}}]}}"""
 
-ADAPT_SYSTEM = """You write the {lang} DUBBING script of a Brazilian YouTube video. Each line will be spoken by the
-creator's cloned voice over the original video, so it must sound native and fit the time of the original line.
+ADAPT_SYSTEM = """You translate, line by line, the script of a Brazilian YouTube video into {lang} for DUBBING:
+each line will be spoken by the creator's cloned voice over the original video.
 
 Rules:
-1. Write each line fresh from the Portuguese: same meaning, energy, humor and personality, never word for word.
-2. Follow the video guide: its terms, names, slang equivalents and tone. Brazilian slang becomes the natural
-   {lang} equivalent; never leave Portuguese slang untranslated and never explain it.
-3. Timing: each line has "chars" (characters that fit the time) and "max" (absolute limit). Give 2 or 3 versions,
-   from the most complete to the shortest:
-   - version 1: the natural adaptation, at most "chars" characters if possible;
-   - version 2: about 20% shorter (fewer fillers, shorter synonyms);
-   - version 3 (when it makes sense): the shortest one that keeps the essential meaning, names and facts.
-   NEVER add words, reactions or ideas that are not in the Portuguese to make a line longer: a line shorter
-   than "chars" is fine as it is.
+1. Translate EVERYTHING that is said in the line: every sentence, word, exclamation, repetition, aside and call
+   to action, in the same order. Never cut, summarize, merge or soften anything, even if the line becomes
+   longer than the original time: being complete matters more than fitting the time. Staying close to the
+   Portuguese, even somewhat literal, is fine; just make it correct, clear {lang} that a person would say.
+2. Follow the video guide: its terms and names. Brazilian slang and expressions become the {lang} expression
+   with the same meaning (never left in Portuguese, never explained). The script comes from speech
+   recognition: add the punctuation and fix obvious recognition mistakes, without dropping words.
+3. NEVER add words, reactions or ideas that are not in the Portuguese.
 4. Lines are consecutive pieces of the same speech: keep the flow with the lines around them (the full script
-   is given), but translate each line only with its own content: never merge, split or move content between lines.
-5. Return every requested id exactly once.
+   is given), but translate each line only with its own content: never move content between lines.
+5. Return every requested id exactly once, with one translation.
 {creator}
-Answer only with JSON: {{"lines": [{{"id": "12", "variants": ["version 1", "version 2", "version 3"]}}]}}"""
+Answer only with JSON: {{"lines": [{{"id": "12", "variants": ["the complete translation"]}}]}}"""
 
 REVIEW_SYSTEM = """You are a senior reviewer of {lang} dubbing scripts made from Brazilian YouTube videos.
 For each line under review, compare the {lang} line with its Portuguese line and the rest of the script, and check:
-1. Meaning: nothing important was lost, added or changed (names, numbers, facts, jokes).
-2. Naturalness: it sounds like a native {lang} YouTuber of the same niche; slang adapted, no translationese.
-3. Guide: terms, names and tone follow the video guide; consistent with the neighbouring lines.
-Do NOT judge length or timing: the app measures that. Approve lines that are good enough; reject only real problems.
+1. Complete: EVERYTHING said in the Portuguese is in the line (every sentence, exclamation, repetition, aside,
+   call to action). Reject any line that left out, summarized or shortened something, and say what is missing.
+2. Meaning: nothing was added or changed (names, numbers, facts, jokes).
+3. Language: correct, clear {lang}; slang turned into the {lang} expression with the same meaning.
+4. Guide: terms, names and tone follow the video guide; consistent with the neighbouring lines.
+Do NOT judge length or timing, and do NOT reject a line for being close to the Portuguese.
 For a rejected line, "reason" says in Brazilian Portuguese, in one short sentence, what is wrong and how to fix it.
 {creator}
 Answer only with JSON: {{"lines": [{{"id": "12", "ok": true, "reason": ""}}]}}"""
@@ -529,8 +528,7 @@ def _guide_text(bible):
 def _lines_payload(items, cps, notes=None):
     out = []
     for i in items:
-        row = {"id": str(i["id"]), "pt": i["text"], "seconds": round(i["ideal"], 1),
-               "chars": max(4, round(i["ideal"] * cps)), "max": max(6, round(i["max"] * cps))}
+        row = {"id": str(i["id"]), "pt": i["text"]}  # no time limits: the model shortened lines to meet them
         if notes and str(i["id"]) in notes:
             row.update(notes[str(i["id"])])
         out.append(row)
@@ -628,7 +626,7 @@ class _Job:
                 f"{_script_block(self.script, self.written(), now, _context_limit(self.engine))}\n\n"
                 f"{header}\n{_lines_payload(items, self.cps, notes)}")
 
-    def write(self, items, header="LINES TO ADAPT:", notes=None):
+    def write(self, items, header="LINES TO TRANSLATE:", notes=None):
         """-> {id: [versions]}; ids that never came back go to issues."""
         by_id = {str(i["id"]): i for i in items}
         system = ADAPT_SYSTEM.format(lang=_lang(self.lang), creator=_creator_block(self.creator))
@@ -640,31 +638,17 @@ class _Job:
         return got
 
     def fit(self, items, versions):
-        """Pick the version that fits; ask for shorter ones when none does. -> {id: text}."""
+        """The complete translation of each line, kept whole even when it passes its time (that only gets a note).
+        -> {id: text}."""
         by_id = {str(i["id"]): i for i in items}
         chosen = {}
-        for rnd in range(SHORTEN_ROUNDS + 1):
-            too_long = []
-            for k, vs in versions.items():
-                text, status = speech.pick(vs, by_id[k], self.lang, self.cps)
-                chosen[k] = text
-                if status == "vermelho":
-                    too_long.append(k)
-            if not too_long or rnd == SHORTEN_ROUNDS:
-                break
-            self.progress(f"Encurtando {len(too_long)} fala(s) que não couberam no tempo…")
-            notes = {k: {"too_long": chosen[k], "now_chars": speech.spoken_length(chosen[k], self.lang)} for k in too_long}
-            more = self.write([by_id[k] for k in too_long],
-                              "LINES TOO LONG FOR THEIR TIME: rewrite each one shorter, at most \"max\" characters, "
-                              "keeping names and the essential meaning (\"too_long\" is the current version):", notes)
-            for k in too_long:
-                self.issues.pop(k, None)  # a failed shortening keeps the previous version
-                versions[k] = versions[k] + more.get(k, [])
-        for k in versions:
-            text = chosen[k]
+        for k, vs in versions.items():
+            text = next((v.strip() for v in vs if isinstance(v, str) and v.strip()), "")
+            chosen[k] = text
             if speech.fits(text, by_id[k], self.lang, self.cps) == "vermelho":
                 est = speech.seconds(text, self.lang, self.cps)
-                self.issues[k] = f"não coube no tempo: ~{est:.1f}s para {by_id[k]['max']:.1f}s (encurte ou corte o vídeo)"
+                self.issues[k] = (f"passa do tempo: ~{est:.1f}s para {by_id[k]['max']:.1f}s (a tradução está completa; "
+                                  "se precisar, acelere a voz ou ajuste o corte)")
         return chosen
 
     def review(self, items, texts):
@@ -701,8 +685,8 @@ class _Job:
             self.progress(f"Refazendo {len(rejected)} fala(s) reprovada(s) pela revisão…")
             redo = [by_id[k] for k in rejected]
             notes = {k: {"current": texts[k], "reviewer": reason} for k, reason in rejected.items()}
-            versions = self.write(redo, "A REVIEWER REJECTED THESE LINES: write new versions fixing the problem "
-                                        "(\"reviewer\" says what is wrong, \"current\" is the rejected line):", notes)
+            versions = self.write(redo, "A REVIEWER REJECTED THESE LINES: translate them again, complete, fixing the "
+                                        "problem (\"reviewer\" says what is wrong, \"current\" is the rejected line):", notes)
             for k in rejected:
                 self.issues.pop(k, None)
             new = self.fit(redo, versions) if versions else {}

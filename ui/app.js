@@ -117,7 +117,7 @@ function fitOf(text, slot, cps, lang) {
   if (!text) return { status: "vazio", est: 0, label: "sem tradução" };
   const est = spokenLength(text, lang) / cps;
   let status = "verde", hint = "cabe no tempo";
-  if (est > slot.max) { status = "vermelho"; hint = "longa: encurte ou corte o vídeo"; }
+  if (est > slot.max) { status = "vermelho"; hint = "passa do tempo: acelere a voz ou ajuste o corte"; }
   else if (est > slot.ideal * 1.1) { status = "amarelo"; hint = "invade a pausa seguinte"; }
   else if (est < slot.ideal * 0.5) { status = "amarelo"; hint = "bem curta: confira se não faltou nada"; }
   return { status, est, label: `~${est.toFixed(1)}s de ${slot.ideal.toFixed(1)}s · ${hint}` };
@@ -672,7 +672,7 @@ function renderTotal(lang) {
   $("#area").innerHTML = `<div class="split">
       <div class="pane"><div class="pane-head">Português <span class="muted small">roteiro completo · um parágrafo por bloco</span></div>
         <div class="hl-wrap"><textarea class="big" id="pt-all" spellcheck="true">${esc(JOB.segments.map((s) => s.text).join("\n\n"))}</textarea></div></div>
-      <div class="pane"><div class="pane-head">${esc(name)} <span class="muted small">adaptado ao tempo</span><span class="tr-status" id="tr-status"></span></div>
+      <div class="pane"><div class="pane-head">${esc(name)} <span class="muted small">tradução completa</span><span class="tr-status" id="tr-status"></span></div>
         <div class="hl-wrap"><textarea class="big" id="tr-all" spellcheck="false">${esc(rightText())}</textarea></div></div>
     </div>
     <div class="infobar" id="info"></div>`;
@@ -740,7 +740,7 @@ function renderParas(lang) {
   $("#area").innerHTML = `
     <div class="row small" style="margin:0 0 8px"><label class="checkline" style="margin:0 !important"><input type="checkbox" id="hide-done" ${state.hideDone ? "checked" : ""}> Esconder prontos</label>
       <span class="muted">Enter num parágrafo em português divide em dois · Ctrl+Enter vai para o próximo · Alt+P ouve o original</span><span class="tr-status" id="tr-status" style="margin-left:auto"></span></div>
-    <div class="plist"><div class="phead"><span></span><span>Português</span><span>${esc(name)} (adaptado ao tempo)</span></div>
+    <div class="plist"><div class="phead"><span></span><span>Português</span><span>${esc(name)} (tradução completa)</span></div>
     ${rows.map((s) => `<div class="prow ${isDone(lang, s.id) ? "is-done" : ""}" data-row="${s.id}">
       <div class="pmeta"><label class="done" title="Marque quando a tradução estiver revisada e a voz gerada no ElevenLabs"><input type="checkbox" data-done="${s.id}" ${isDone(lang, s.id) ? "checked" : ""}> pronto</label>
         <span>#${JOB.segments.indexOf(s) + 1}</span>

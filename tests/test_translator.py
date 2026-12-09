@@ -116,7 +116,7 @@ def test_full_pipeline_with_guide_and_whole_script(engines):
     assert "  [5] frase 5" in user                          # the whole script, even lines after the chunk
     assert ">>[3] frase 3" in user                          # lines of this request are marked
     assert "=> line one" in user                            # what was already adapted
-    assert [r["chars"] for r in payload(user)] == [30, 30]  # 2.0 s at 15 cps
+    assert payload(user) == [{"id": "3", "pt": "frase 3"}, {"id": "4", "pt": "frase 4"}]  # no time limit to shorten for
     assert len(cla.of("review")) == 1 and not gem.of("review")  # the other company reviews
 
 
@@ -173,29 +173,24 @@ def test_engine_errors_stop_the_translation(engines):
 
 
 # ---------------------------------------------------------------- timing
-def test_picks_the_longest_version_that_fits(engines):
+def test_the_complete_translation_is_kept_even_if_a_shorter_one_fits(engines):
     gem, _ = engines
     gem.lines = lambda u, s: {"lines": [{"id": "1", "variants": ["x" * 50, "y" * 33, "z" * 20]}]}
-    assert run([item(1)])["texts"] == {"1": "y" * 33}
+    assert run([item(1)])["texts"] == {"1": "x" * 50}
 
 
-def test_too_long_lines_get_shorter_versions(engines):
-    gem, _ = engines
-    answers = iter([{"lines": [{"id": "1", "variants": ["x" * 60]}]}, {"lines": [{"id": "1", "variants": ["curta e boa"]}]}])
-    gem.lines = lambda u, s: next(answers)
-    res = run([item(1)])
-    assert res == {"texts": {"1": "curta e boa"}, "issues": {}, "warning": ""}
-    second = gem.of("lines")[1]
-    assert "TOO LONG" in second and payload(second)[0]["too_long"] == "x" * 60
-
-
-def test_line_that_never_fits_is_reported_not_dropped(engines):
+def test_a_line_longer_than_its_time_is_kept_whole_with_a_note(engines):
     gem, _ = engines
     gem.lines = lambda u, s: {"lines": [{"id": "1", "variants": ["x" * 60]}]}
     res = run([item(1)])
     assert res["texts"] == {"1": "x" * 60}
-    assert "não coube no tempo" in res["issues"]["1"]
-    assert len(gem.of("lines")) == 1 + translator.SHORTEN_ROUNDS
+    assert "passa do tempo" in res["issues"]["1"] and "completa" in res["issues"]["1"]
+    assert len(gem.of("lines")) == 1  # never asked to shorten it
+
+
+def test_prompts_ask_for_everything_that_is_said():
+    assert "Translate EVERYTHING" in translator.ADAPT_SYSTEM and "Never cut" in translator.ADAPT_SYSTEM
+    assert "Complete" in translator.REVIEW_SYSTEM and "left out" in translator.REVIEW_SYSTEM
 
 
 def test_short_lines_are_not_padded(engines):

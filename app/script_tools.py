@@ -68,7 +68,7 @@ def fit(text, slot, cps, lang=None):
     est = speech.seconds(text, lang, cps)
     label = f"~{est:.1f}s de {slot['ideal']:.1f}s (máx {slot['max']:.1f}s)"
     if est > slot["max"]:
-        return {"status": "vermelho", "label": label + " — longa: encurte ou corte o vídeo"}
+        return {"status": "vermelho", "label": label + " — passa do tempo: acelere a voz ou ajuste o corte"}
     if est > slot["ideal"] * 1.1:
         return {"status": "amarelo", "label": label + " — invade a pausa"}
     if est < slot["ideal"] * 0.5:

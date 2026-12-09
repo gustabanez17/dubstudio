@@ -38,7 +38,7 @@ def test_translate_saves_texts_notes_and_caches_the_guide(setup, engines_one):
     assert r == {"count": 3, "issues": 1, "warning": ""}
     job = db.get_job(jid)
     assert job["translations"]["en"] == {"1": "ok 1", "2": "x" * 80, "3": "ok 3"}
-    assert "não coube" in job["tr_notes"]["en"]["2"]
+    assert "passa do tempo" in job["tr_notes"]["en"]["2"]
     assert job["bible"]["en"]["data"]["summary"] == "s"
     assert ("notes", jid, "en", job["tr_notes"]["en"], ["1", "2", "3"]) in events
 

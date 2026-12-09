@@ -48,10 +48,10 @@ O botão **Diagnóstico** (na barra lateral, em todas as telas, e na tela de log
 Como a adaptação funciona:
 1. **Guia do vídeo**: antes de traduzir, o motor lê o roteiro inteiro e monta um guia (resumo, tom, termos e nomes que não se traduzem). Fica guardado e só é refeito quando o roteiro muda.
 2. **Tradução com o roteiro todo à vista**: cada lote recebe o roteiro completo (o Ollama recebe uma janela em volta do lote), as frases já traduzidas e o guia.
-3. **Várias versões, o código escolhe**: o motor devolve 2 ou 3 versões de cada frase, da mais completa à mais curta. O app mede o tempo falado (números e símbolos contam como falados, ex.: "2026" = "twenty twenty-six") e fica com a mais longa que cabe. Frase curta não é esticada.
-4. **Encurtar só o que não coube**: até 2 rodadas pedindo versões mais curtas.
+3. **Tradução completa**: tudo o que é dito é traduzido, frase por frase, na mesma ordem, mesmo que fique um pouco literal ou passe do tempo. Nada é cortado, resumido ou acrescentado; gírias viram a expressão equivalente. Até a versão 1.0.7 o app encurtava frases para caber no tempo e perdia partes da fala: isso acabou.
+4. **Tempo só como aviso**: o app mede o tempo falado (números e símbolos contam como falados, ex.: "2026" = "twenty twenty-six"). Frase que passa do limite fica inteira e ganha a nota "passa do tempo" (acelere a voz ou ajuste o corte).
 5. **Checagem de estrutura**: frase que vier faltando é pedida de novo (até 3 vezes); nada some calado.
-6. **Revisão cruzada** (*Revisão cruzada* em Configurações): outro motor confere sentido, tom e termos. No automático, quem traduziu com Gemini é revisado pelo Claude e vice-versa, se as duas chaves estiverem salvas. Frase reprovada é refeita com o motivo e revisada de novo.
+6. **Revisão cruzada** (*Revisão cruzada* em Configurações): outro motor confere se nada ficou de fora, o sentido e os termos. No automático, quem traduziu com Gemini é revisado pelo Claude e vice-versa, se as duas chaves estiverem salvas. Frase reprovada é refeita com o motivo e revisada de novo.
 
 O que não ficou bom aparece como **⚠ para conferir** no parágrafo (com o motivo), e some quando ele é editado.
 ## Leads (grátis)
