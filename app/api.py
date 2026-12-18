@@ -19,7 +19,7 @@ import webbrowser
 from datetime import date
 from pathlib import Path
 
-from . import align, auth, avatars, config, db, diag, errors, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
+from . import align, auth, avatars, config, db, diag, dub, errors, leads, mailer, media, premiere, script_tools, transcribe, translator, updater
 from .languages import default_cps, names
 from .version import VERSION
 
@@ -179,6 +179,7 @@ class Api:
     def pick_files(self, kind="video", multiple=False):
         types = {
             "video": ("Vídeos (*.mp4;*.mov;*.mkv;*.webm)",),
+            "audio": ("Áudios (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.opus)",),
             "docx": ("Roteiro (*.docx;*.txt)",),
             "any": ("Todos os arquivos (*.*)",),
         }[kind]
@@ -576,9 +577,10 @@ class Api:
             src = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in job["tr_src"].items()}
             done = {k: v for k, v in job["parts_done"].items() if k.split(":")[-1] in alive}
             notes = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in job["tr_notes"].items()}
-            db.update_job(jid, segments=segs, translations=tr, tr_src=src, parts_done=done, tr_notes=notes)
+            dubs = {lang: {k: v for k, v in m.items() if k in alive} for lang, m in (job["dubs"] or {}).items()}
+            db.update_job(jid, segments=segs, translations=tr, tr_src=src, parts_done=done, tr_notes=notes, dubs=dubs)
         return {"segments": segs, "slots": script_tools.slots(segs), "translations": tr, "tr_src": src,
-                "parts_done": done, "tr_notes": notes}
+                "parts_done": done, "tr_notes": notes, "dubs": dubs}
 
     def apply_glossary(self, jid):
         with self._lock:
@@ -619,11 +621,11 @@ class Api:
     def remove_language(self, jid, lang):
         with self._lock:
             job = db.get_job(jid)
-            for col in ("translations", "tr_src", "tr_notes", "bible"):
+            for col in ("translations", "tr_src", "tr_notes", "bible", "dubs"):
                 job[col].pop(lang, None)
             done = {k: v for k, v in job["parts_done"].items() if not k.startswith(lang + ":")}
             db.update_job(jid, translations=job["translations"], tr_src=job["tr_src"], tr_notes=job["tr_notes"],
-                          bible=job["bible"], parts_done=done)
+                          bible=job["bible"], parts_done=done, dubs=job["dubs"])
         return True
 
     def _bible(self, jid, job, lang, creator, script, progress):
@@ -726,6 +728,126 @@ class Api:
         else:
             raise ValueError(kind)
         return {"path": path, "folder": str(d)}
+
+    # ---------------- Edição: ElevenLabs voices -> dubbed video ----------------
+    def _voices_dir(self, job, lang):
+        d = self._job_dir(job) / lang / "vozes"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _set_voice(self, jid, lang, sid, src_name, write):
+        """Saves one paragraph's voice in the video's folder (the original file can be moved or deleted later)."""
+        job = db.get_job(jid)
+        sid = str(sid)
+        d = self._voices_dir(job, lang)
+        dubs = job["dubs"] or {}
+        old = dubs.get(lang, {}).get(sid)
+        if old:
+            (d / old["file"]).unlink(missing_ok=True)
+        path = write(d / f"{sid}_{uuid.uuid4().hex[:6]}")
+        seconds = dub.voice_seconds(path)
+        if seconds <= 0:
+            path.unlink(missing_ok=True)
+            raise RuntimeError(f"O áudio {src_name} está mudo (ou não é um áudio).")
+        entry = {"file": path.name, "name": src_name, "seconds": seconds,
+                 "text": job["translations"].get(lang, {}).get(sid, "")}  # to warn when the translation changes after it
+        with self._lock:
+            job = db.get_job(jid)
+            dubs = job["dubs"] or {}
+            dubs.setdefault(lang, {})[sid] = entry
+            db.update_job(jid, dubs=dubs)
+        return entry
+
+    def _copy_voice(self, jid, lang, sid, src):
+        import shutil
+        src = Path(src)
+        if not src.is_file():
+            raise RuntimeError(f"Arquivo não encontrado: {src}")
+        return self._set_voice(jid, lang, sid, src.name,
+                               lambda base: Path(shutil.copyfile(src, base.with_suffix(src.suffix.lower() or ".mp3"))))
+
+    def _missing_voices(self, job, lang, from_sid=None):
+        have = (job["dubs"] or {}).get(lang, {})
+        ids = [str(s["id"]) for s in job["segments"]]
+        if from_sid is not None and str(from_sid) in ids:
+            ids = ids[ids.index(str(from_sid)):]
+        return [k for k in ids if k not in have]
+
+    def attach_voices(self, jid, lang, paths, sid=None):
+        """One file with sid: the voice of that paragraph (replaces the old one). Several files: in name order,
+        to the paragraphs still without voice, from sid on (or from the first one)."""
+        paths = [p for p in (paths or []) if p]
+        if not paths:
+            return {"assigned": 0, "left": 0}
+        if sid is not None and len(paths) == 1:
+            self._copy_voice(jid, lang, sid, paths[0])
+            return {"assigned": 1, "left": 0}
+        targets = self._missing_voices(db.get_job(jid), lang, sid)
+        paths = sorted(paths, key=dub.natural_key)
+        for k, p in zip(targets, paths):
+            self._copy_voice(jid, lang, k, p)
+        n = min(len(targets), len(paths))
+        return {"assigned": n, "left": len(paths) - n}
+
+    def split_voice(self, jid, lang, path, sid=None):
+        """One audio with every paragraph still without voice, read in order: cut at the pauses between them."""
+        job = db.get_job(jid)
+        targets = self._missing_voices(job, lang, sid)
+        if not targets:
+            raise RuntimeError("Todos os parágrafos já têm áudio. Tire algum (✕) para usar um áudio inteiro.")
+        pcm = media.decode_pcm(str(path))
+        parts = dub.split_by_pauses(pcm, len(targets))
+        name = Path(path).name
+        for n, (k, part) in enumerate(zip(targets, parts), 1):
+            self._set_voice(jid, lang, k, f"{name} (trecho {n})", lambda base, part=part: dub.write_wav(part, base.with_suffix(".wav")))
+        return {"assigned": len(targets), "left": 0}
+
+    def remove_voice(self, jid, lang, sid):
+        with self._lock:
+            job = db.get_job(jid)
+            dubs = job["dubs"] or {}
+            old = dubs.get(lang, {}).pop(str(sid), None)
+            db.update_job(jid, dubs=dubs)
+        if old:
+            (self._voices_dir(job, lang) / old["file"]).unlink(missing_ok=True)
+        return True
+
+    def voice_audio(self, jid, lang, sid):
+        """The paragraph's voice as a data URI for the <audio> player."""
+        job = db.get_job(jid)
+        entry = (job["dubs"] or {}).get(lang, {}).get(str(sid))
+        if not entry:
+            raise RuntimeError("Este parágrafo ainda não tem áudio.")
+        f = self._voices_dir(job, lang) / entry["file"]
+        mime = {".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+                ".flac": "audio/flac"}.get(f.suffix, "audio/mpeg")
+        return f"data:{mime};base64," + base64.b64encode(f.read_bytes()).decode()
+
+    def compile_dub(self, jid, lang):
+        """Dubbed video of this language: the video cut at each paragraph, the voices on it, no original sound."""
+        job = db.get_job(jid)
+        if not job["video_path"] or not Path(job["video_path"]).exists():
+            raise RuntimeError("Este vídeo não tem o arquivo do vídeo no PC. Use “+ adicionar vídeo” na tela do vídeo.")
+        if any(s.get("start") is None for s in job["segments"]):
+            raise RuntimeError("O roteiro ainda não está encaixado no tempo do vídeo (falta transcrever o vídeo).")
+        have = (job["dubs"] or {}).get(lang, {})
+        if not have:
+            raise RuntimeError("Anexe pelo menos um áudio antes de compilar.")
+        d = self._voices_dir(job, lang)
+        voices = {k: d / v["file"] for k, v in have.items() if (d / v["file"]).exists()}
+        try:
+            speed = float(config.load_settings().get("dub_max_speed", dub.MAX_SPEED))
+        except (TypeError, ValueError):
+            speed = dub.MAX_SPEED
+        out = self._job_dir(job) / lang / f"{_safe(job['title'])}_{lang}_dublado.mp4"
+
+        def run(progress):
+            res = dub.compile_video(job["video_path"], job["segments"], voices, out, self._job_dir(job) / lang / "compilando",
+                                    max(0.0, min(speed, 0.5)), progress)
+            res["folder"] = str(out.parent)
+            res["missing"] = len(job["segments"]) - len(voices)
+            return res
+        return self._bg(run)
 
     def delete_job(self, jid):
         self.stop_job(jid, "cancelado")  # a video still in the queue stops first

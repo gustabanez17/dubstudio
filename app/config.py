@@ -61,6 +61,7 @@ DEFAULT_SETTINGS = {
     "ollama_url": "http://localhost:11434",
     "ollama_model": "qwen2.5:7b",
     "auto_translate": True,            # re-adapt a paragraph shortly after the Portuguese changes
+    "dub_max_speed": 0.15,             # Edição: how much faster a voice may be played to fit its paragraph (0.15 = 15%)
     "theme": "dark",                   # dark | light | system (follows Windows)
     "highlight_color": "#facc15",      # marker on the paragraphs already voiced (Texto total / Parágrafos)
     "gmail_address": "",

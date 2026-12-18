@@ -175,7 +175,23 @@
       clip_audio: async () => { throw new Error("Demo: o áudio original toca só no app instalado."); },
       export: async () => { throw new Error("Demo: os arquivos são gerados só no app instalado."); },
       open_path: async () => true, open_url: async (u) => { window.open(u); return true; },
-      pick_files: async () => [],
+      pick_files: async (kind, multiple) => (kind === "audio" ? (multiple ? ["ElevenLabs_1.mp3", "ElevenLabs_2.mp3", "ElevenLabs_3.mp3"] : ["ElevenLabs_voz.mp3"]) : []),
+      attach_voices: async (id, lang, paths, sid) => {
+        const j = job(id), d = ((j.dubs ||= {})[lang] ||= {});
+        const targets = sid != null && paths.length === 1 ? [String(sid)] : j.segments.map((s) => String(s.id)).filter((k) => !d[k]);
+        targets.slice(0, paths.length).forEach((k, i) => {
+          const s = j.segments.find((x) => String(x.id) === k), room = s.end != null ? s.end - s.start : 3;
+          d[k] = { file: k + ".mp3", name: paths[i], seconds: +(room * (0.8 + 0.25 * ((+k * 7) % 5) / 2)).toFixed(2), text: (j.translations[lang] || {})[k] || "" };
+        });
+        return { assigned: Math.min(targets.length, paths.length), left: Math.max(0, paths.length - targets.length) };
+      },
+      split_voice: async () => { throw new Error("Demo: cortar o áudio só no app instalado."); },
+      remove_voice: async (id, lang, sid) => { delete ((job(id).dubs || {})[lang] || {})[String(sid)]; return true; },
+      voice_audio: async () => { throw new Error("Demo: o áudio toca só no app instalado."); },
+      compile_dub: async () => task(async (progress) => {
+        for (let p = 1; p <= 5; p++) { progress(`Cortando e montando o vídeo… ${p}/5`); await new Promise((r) => setTimeout(r, 300)); }
+        return { path: "C:\\demo\\video_en_dublado.mp4", folder: "C:\\demo", seconds: 612.4, slowed: 3, sped: 7, missing: 0 };
+      }),
       list_leads: async () => clone(db.leads), channel_avatar: async () => "", check_hidden_email: async () => false, test_youtube_key: async () => true,
       find_leads: async () => { throw new Error("Demo: a busca de leads precisa da chave do YouTube no app instalado."); },
       update_lead: async (id, f) => { Object.assign(db.leads.find((l) => l.id === id), f); return true; },

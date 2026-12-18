@@ -18,7 +18,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 let api, LANGS = {}, DEFAULT_CPS = {}, SETTINGS = {};
 // set by the open video screen (Texto total / Parágrafos); reset by go() when it closes
 let refreshTranslations = () => {}, repaintMarks = () => {};
-const state = { view: "videos", jobId: null, lang: null, layout: "total", hideDone: false, leadFilter: "novo" };
+const state = { view: "videos", jobId: null, lang: null, tab: "tr", langOpen: false, layout: "total", hideDone: false, leadFilter: "novo" };
 
 // ---------- background tasks ----------
 const tasks = {};
@@ -363,7 +363,7 @@ async function viewJob() {
   JOB = await call("get_job", state.jobId);
   CREATOR = (await call("list_creators")).find((c) => c.id === JOB.creator_id) || { name: "", cps: {}, languages: [] };
   const langs = Object.keys(JOB.translations);
-  if (state.lang !== "export" && !langs.includes(state.lang)) state.lang = langs[0] || null;
+  if (!langs.includes(state.lang)) state.lang = langs[0] || null;
   const n = JOB.segments.length;
   const doneOf = (l) => JOB.segments.filter((s) => JOB.parts_done[`${l}:${s.id}`]).length;
   $("#main").innerHTML = `
@@ -373,20 +373,29 @@ async function viewJob() {
       <div class="row"><button class="btn small" id="redo-job" title="Transcrever e/ou traduzir de novo com as configurações atuais">↻ Refazer…</button><button class="btn danger small" id="del-job">Excluir</button></div></div>
     <div id="prep-slot">${n ? prepBlock() : ""}</div>
     <div class="modes">
-      ${langs.map((l) => `<button data-lang="${l}" class="${state.lang === l ? "active" : ""}">${esc(LANGS[l] || l)} <span class="muted">${doneOf(l)}/${n} prontos</span></button>`).join("")}
-      <button id="add-lang">+ Idioma</button>
-      <button data-lang="export" class="${state.lang === "export" ? "active" : ""}" ${n ? "" : "disabled"} style="margin-left:auto">Exportar</button>
+      <div class="lang-acc ${state.langOpen ? "open" : ""}">
+        <button class="lang-cur" id="lang-toggle" ${state.lang ? `data-lang="${state.lang}"` : ""} title="Trocar de idioma">
+          <span class="lang-arrow" aria-hidden="true">›</span>${state.lang ? `${esc(LANGS[state.lang] || state.lang)} <span class="muted">${doneOf(state.lang)}/${n} prontos</span>` : "Idioma"}</button>
+        <div class="lang-list">${langs.filter((l) => l !== state.lang).map((l) => `<button data-pick="${l}">${esc(LANGS[l] || l)} <span class="muted">${doneOf(l)}/${n}</span></button>`).join("")}<button id="add-lang">+ Idioma</button></div>
+      </div>
+      <span class="modes-sep"></span>
+      <button data-tab="tr" class="${state.tab === "tr" ? "active" : ""}">Tradução</button>
+      <button data-tab="edit" class="${state.tab === "edit" ? "active" : ""}" ${n ? "" : "disabled"} title="Anexe os áudios do ElevenLabs e compile o vídeo dublado">🎬 Edição</button>
+      <button data-tab="export" class="${state.tab === "export" ? "active" : ""}" ${n ? "" : "disabled"} style="margin-left:auto">Exportar</button>
     </div>
     <div id="work"></div>`;
   $("#back").onclick = (e) => { e.preventDefault(); go("videos", { jobId: null }); };
   $("#del-job").onclick = async () => { if (confirm("Excluir este vídeo do app? (os arquivos exportados continuam na pasta)")) { await call("delete_job", JOB.id); go("videos", { jobId: null }); } };
-  $$("[data-lang]").forEach((b) => (b.onclick = () => { state.lang = b.dataset.lang; viewJob(); }));
+  $("#lang-toggle").onclick = () => { state.langOpen = !state.langOpen; $(".lang-acc").classList.toggle("open", state.langOpen); };
+  $$("[data-pick]").forEach((b) => (b.onclick = () => { state.lang = b.dataset.pick; state.langOpen = false; if (state.tab === "export") state.tab = "tr"; viewJob(); }));
+  $$("[data-tab]").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; viewJob(); }));
   $("#add-lang").onclick = addLanguageModal;
   $("#redo-job").onclick = redoModal;
   if ($("#add-video")) $("#add-video").onclick = (e) => { e.preventDefault(); addVideoModal(); };
   bindPrep();
   if (!n) return renderProcessing();
-  if (state.lang === "export") return renderExport();
+  if (state.tab === "export") return renderExport();
+  if (state.tab === "edit") return renderEdit(state.lang);
   renderWork();
 }
 
@@ -423,7 +432,7 @@ function addLanguageModal() {
   $("#al-ok").onclick = async () => {
     const l = $("#al-lang").value;
     await call("save_translations", JOB.id, l, {});
-    closeModal(); state.lang = l; await viewJob();
+    closeModal(); state.lang = l; state.langOpen = false; state.tab = "tr"; await viewJob();
     if (JOB.segments.length) translateIds(l, null);
   };
 }
@@ -541,7 +550,7 @@ function translateIds(lang, ids, force = false) {
 }
 const autoTranslate = debounce(() => {
   const lang = state.lang;
-  if (!lang || lang === "export" || SETTINGS.auto_translate === false) return;
+  if (!lang || state.tab !== "tr" || SETTINGS.auto_translate === false) return;
   const ids = needs(lang); if (ids.length) translateIds(lang, ids);
 }, 1500);
 
@@ -806,6 +815,88 @@ function keyNav(e, t, selector, id) {
     e.preventDefault();
     const s = seg(id); if (s && s.start != null) playRange(s.start, s.end);
   }
+}
+
+// =====================================================================
+// EDIÇÃO: áudios do ElevenLabs -> vídeo dublado
+// =====================================================================
+const DUB_SPEEDS = [0, 0.05, 0.1, 0.15, 0.2, 0.25];
+let LAST_DUB = {};  // "jobId:lang" -> result of the last compilation (path of the video)
+function voiceFit(id, secs) {
+  const slot = JOB.slots[id], room = slot.max + 0.1, speed = +(SETTINGS.dub_max_speed ?? 0.15);
+  if (secs <= room) return { status: "verde", label: `cabe (${secs.toFixed(1)}s de ${room.toFixed(1)}s)` };
+  const need = secs / room - 1;
+  if (need <= speed + 1e-6) return { status: "amarelo", label: `${secs.toFixed(1)}s de ${room.toFixed(1)}s · a voz acelera ${Math.ceil(need * 100)}%` };
+  const extra = secs / (1 + speed) - room;
+  return { status: "vermelho", label: `${secs.toFixed(1)}s de ${room.toFixed(1)}s · o vídeo estica ${extra.toFixed(1)}s aqui` };
+}
+function renderEdit(lang) {
+  if (!lang) { $("#work").innerHTML = `<div class="card empty">Adicione um idioma (+ Idioma) e traduza antes de editar o vídeo.</div>`; return; }
+  const name = LANGS[lang] || lang, voices = (JOB.dubs || {})[lang] || {}, n = JOB.segments.length;
+  const timed = JOB.video_path && JOB.segments.every((s) => s.start != null);
+  const have = JOB.segments.filter((s) => voices[s.id]).length;
+  const speed = +(SETTINGS.dub_max_speed ?? 0.15), last = LAST_DUB[`${JOB.id}:${lang}`];
+  $("#work").innerHTML = `
+    ${timed ? "" : `<div class="card txt-yellow small">Para compilar, o vídeo precisa estar no PC e transcrito (o tempo de cada parágrafo vem dele). ${JOB.video_path ? "" : "Use “+ adicionar vídeo” acima."}</div>`}
+    <div class="toolbar">
+      <span class="pill ${have === n ? "st-verde" : ""}">🎙 ${have}/${n} com áudio</span>
+      <button class="btn small" id="ed-many" title="Escolha vários arquivos: vão em ordem de nome para os parágrafos ainda sem áudio">＋ Anexar vários…</button>
+      <button class="btn small" id="ed-split" title="Um arquivo com todos os parágrafos sem áudio, lidos em ordem: o app corta nas pausas entre eles">✂ Um áudio com tudo…</button>
+      <span class="small muted" style="margin-left:8px" title="Se a voz passar do tempo do parágrafo, ela é acelerada até este limite; o que ainda faltar alonga o vídeo naquele trecho">Acelerar a voz até</span>
+      <select id="ed-speed" style="width:auto">${DUB_SPEEDS.map((v) => `<option value="${v}" ${Math.abs(v - speed) < 1e-6 ? "selected" : ""}>${v ? Math.round(v * 100) + "%" : "nunca"}</option>`).join("")}</select>
+      <span style="margin-left:auto"></span>
+      <button class="btn primary" id="ed-compile" ${timed && have ? "" : "disabled"}>🎬 Compilar vídeo em ${esc(name)}</button>
+    </div>
+    ${last ? `<div class="card row" style="gap:10px;align-items:center"><span>✅ Vídeo dublado pronto: <b>${esc(last.path.split(/[\\/]/).pop())}</b> <span class="muted small">${last.seconds}s${last.slowed ? ` · ${last.slowed} trecho(s) do vídeo alongado(s)` : ""}${last.missing ? ` · ${last.missing} parágrafo(s) sem áudio ficaram em silêncio` : ""}</span></span>
+      <span style="margin-left:auto"></span><button class="btn small primary" id="ed-open">▶ Abrir vídeo</button><button class="btn small" id="ed-folder">Abrir pasta</button></div>` : ""}
+    <div class="elist">
+      <div class="ehead"><span>#</span><span>Fala em ${esc(name)} (último texto salvo)</span><span>Áudio do ElevenLabs</span></div>
+      ${JOB.segments.map((s, i) => {
+        const v = voices[s.id], t = (trOf(lang)[s.id] || "").trim(), f = v ? voiceFit(s.id, v.seconds) : null;
+        const changed = v && v.text && t && v.text.trim() !== t;
+        return `<div class="erow ${f ? "st-" + f.status : ""}" data-erow="${s.id}">
+          <div class="emeta"><b>${i + 1}</b>${s.start != null ? `<span class="time">${fmt(s.start)}</span><button class="play" data-play="${s.id}" title="Ouvir o original">▶</button>` : ""}</div>
+          <div class="etext">${t ? esc(t) : `<span class="muted">(sem tradução)</span>`}${changed ? `<div class="txt-yellow small">⚠ a tradução mudou depois que este áudio foi anexado</div>` : ""}</div>
+          <div class="evoice">${v ? `<button class="play" data-vplay="${s.id}" title="Ouvir o áudio anexado">▶</button>
+              <span class="ename" title="${esc(v.name)}">${esc(v.name)}</span>
+              <span class="small ${f.status === "verde" ? "muted" : f.status === "amarelo" ? "txt-yellow" : "txt-red"}">${esc(f.label)}</span>
+              <span class="eacts"><button class="btn small" data-vpick="${s.id}" title="Trocar o áudio">Trocar</button><button class="btn small" data-vdel="${s.id}" title="Tirar o áudio">✕</button></span>`
+            : `<button class="btn small" data-vpick="${s.id}">＋ Anexar áudio</button>`}</div>
+        </div>`;
+      }).join("")}
+    </div>`;
+  const reload = async () => { JOB.dubs = (await call("get_job", JOB.id)).dubs; renderEdit(lang); };
+  $("#ed-speed").onchange = async (e) => { SETTINGS.dub_max_speed = +e.target.value; await call("save_settings", { dub_max_speed: +e.target.value }, {}); renderEdit(lang); };
+  $("#ed-many").onclick = async () => {
+    const files = await call("pick_files", "audio", true); if (!files.length) return;
+    const r = await call("attach_voices", JOB.id, lang, files, null);
+    toast(`${r.assigned} áudio(s) anexado(s) em ordem de nome.${r.left ? ` ${r.left} sobraram: todos os parágrafos já tinham áudio.` : ""}`, !!r.left);
+    reload();
+  };
+  $("#ed-split").onclick = async () => {
+    const files = await call("pick_files", "audio", false); if (!files.length) return;
+    const missing = JOB.segments.filter((s) => !voices[s.id]).length;
+    if (!confirm(`Cortar este áudio em ${missing} parte(s), uma para cada parágrafo ainda sem áudio, nas pausas entre eles? Confira ouvindo cada um depois.`)) return;
+    const r = await call("split_voice", JOB.id, lang, files[0], null);
+    toast(`${r.assigned} parágrafo(s) receberam um trecho do áudio. Ouça (▶) para conferir os cortes.`); reload();
+  };
+  $$("[data-vpick]").forEach((b) => (b.onclick = async () => {
+    const files = await call("pick_files", "audio", false); if (!files.length) return;
+    await call("attach_voices", JOB.id, lang, files, +b.dataset.vpick); reload();
+  }));
+  $$("[data-vdel]").forEach((b) => (b.onclick = async () => { await call("remove_voice", JOB.id, lang, +b.dataset.vdel); reload(); }));
+  $$("[data-vplay]").forEach((b) => (b.onclick = async () => { try { player.src = await call("voice_audio", JOB.id, lang, +b.dataset.vplay); player.play(); } catch (e) { /* toast shown */ } }));
+  $$("[data-play]").forEach((b) => (b.onclick = () => { const s = seg(b.dataset.play); playRange(s.start, s.end); }));
+  if ($("#ed-open")) { $("#ed-open").onclick = () => call("open_path", last.path); $("#ed-folder").onclick = () => call("open_path", last.folder); }
+  $("#ed-compile").onclick = () => {
+    const missing = n - have;
+    if (missing && !confirm(`${missing} parágrafo(s) ainda sem áudio vão ficar em silêncio no vídeo. Compilar mesmo assim?`)) return;
+    const jid = JOB.id, btn = $("#ed-compile"); btn.disabled = true; btn.textContent = "Compilando…";
+    runTask(call("compile_dub", jid, lang), `Compilando o vídeo em ${name}…`)
+      .then((r) => { LAST_DUB[`${jid}:${lang}`] = r; toast("Vídeo dublado pronto."); })
+      .catch(() => {})
+      .finally(() => { if (state.view === "videos" && JOB && JOB.id === jid && state.tab === "edit" && state.lang === lang) renderEdit(lang); });
+  };
 }
 
 // =====================================================================

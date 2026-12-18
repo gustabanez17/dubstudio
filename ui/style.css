@@ -400,3 +400,28 @@ td.c-av .ch-av { width: 38px; height: 38px; font-size: 14px; }
 .redo-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .redo-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .redo-opt input { margin-top: 3px; width: auto; }
+
+/* ---------- tela do vídeo: idiomas recolhidos numa seta lateral ---------- */
+.lang-acc { display: inline-flex; align-items: center; gap: 6px; }
+.lang-acc .lang-cur { display: inline-flex; align-items: center; gap: 8px; }
+.lang-arrow { display: inline-block; font-size: 16px; line-height: 1; transition: transform .18s ease; opacity: .8; }
+.lang-acc.open .lang-arrow { transform: rotate(180deg); }
+.lang-list { display: inline-flex; gap: 6px; max-width: 0; overflow: hidden; opacity: 0; transition: max-width .25s ease, opacity .2s ease; }
+.lang-acc.open .lang-list { max-width: 900px; opacity: 1; }
+.lang-list button { padding: 6px 11px; font-size: 13px; }
+.modes-sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 4px; }
+
+/* ---------- Edição ---------- */
+.elist { display: flex; flex-direction: column; gap: 6px; }
+.ehead, .erow { display: grid; grid-template-columns: 92px 1fr minmax(260px, 38%); gap: 12px; align-items: center; }
+.ehead { font-size: 12px; color: var(--muted); font-weight: 600; padding: 0 12px; }
+.erow { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+.erow.st-verde { border-left-color: var(--green); background: var(--panel); }
+.erow.st-amarelo { border-left-color: var(--yellow); background: var(--panel); }
+.erow.st-vermelho { border-left-color: var(--red); background: var(--panel); }
+.emeta { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.emeta .play, .evoice .play { margin: 0; }
+.etext { font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; }
+.evoice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; }
+.ename { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eacts { margin-left: auto; display: inline-flex; gap: 4px; }

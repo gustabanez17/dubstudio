@@ -16,12 +16,17 @@ Abra o arquivo e siga o instalador (não precisa ser administrador). Depois, o p
 
 1. **Novo vídeo**: cole o **link do YouTube** (ou escolha o arquivo) e, se quiser, **cole o roteiro** corrigido (ou importe do Word). Marque os idiomas.
    - O app baixa o vídeo, transcreve no próprio PC (Whisper) e, se houver roteiro, **encaixa cada parágrafo dele no tempo da fala**.
-   - Em seguida **adapta** o texto para cada idioma: gírias brasileiras viram gírias naturais do outro idioma, e cada parágrafo é escrito para durar o mesmo tempo do original (se ficar curto, complementa; se ficar longo, condensa).
-2. **Tela do vídeo**: português à esquerda, o idioma da aba à direita (como um tradutor). Uma aba por idioma.
+   - Em seguida **traduz** o texto para cada idioma, completo: tudo o que é dito, com as gírias trocadas pela expressão equivalente.
+2. **Tela do vídeo**: português à esquerda, o idioma escolhido à direita (como um tradutor). Os idiomas ficam recolhidos na **seta ›** ao lado do idioma atual: clique nela para ver os outros, trocar de idioma ou adicionar um (+ Idioma).
    - **Texto total**: o roteiro inteiro num campo grande, com o espelho traduzido ao lado. Ao mudar o português, o parágrafo alterado é readaptado sozinho.
    - **Parágrafos**: cada parágrafo com o tempo, ▶ para ouvir o original, barra de tempo 🟢🟡🔴, 📋 copiar, ↻ readaptar e a caixa **pronto** (traduzido e voz gerada no ElevenLabs). Parágrafos marcados como prontos não são readaptados sozinhos.
    - **Ritmo da voz** (caracteres por segundo), calibrado por criador e idioma, define o tamanho de cada fala.
-3. **Exportar**: Premiere (XML com um marcador por parágrafo + SRT), legenda SRT, Word e texto.
+3. **🎬 Edição**: as falas do idioma escolhido (o último texto salvo), uma por linha, cada uma com o seu áudio do ElevenLabs.
+   - **＋ Anexar áudio** em cada fala, **＋ Anexar vários…** (vários arquivos de uma vez, na ordem do nome, para as falas ainda sem áudio) ou **✂ Um áudio com tudo…** (um arquivo com todas as falas sem áudio, lidas em ordem: o app corta nas pausas entre elas; ouça ▶ para conferir).
+   - Cada fala mostra se o áudio cabe no tempo, se a voz vai acelerar ou se o vídeo vai esticar ali. Os áudios ficam copiados na pasta do vídeo.
+   - **Compilar** gera `<título>_<idioma>_dublado.mp4` na pasta do vídeo: o vídeo cortado no início de cada fala, cada voz no seu lugar e **nenhum som original** (nada em português). A voz que passa do tempo acelera até o limite escolhido (15% por padrão; mais que isso soa corrido) e o resto alonga aquele trecho do vídeo (câmera lenta até metade da velocidade, depois o último quadro parado). O silêncio no começo e no fim de cada áudio do ElevenLabs é cortado e o volume final é igualado.
+   - Ideias tiradas de projetos abertos de dublagem: pyvideotrans (acelerar a voz e alongar o vídeo por trecho, medindo de novo cada trecho pronto), Auto-Synced-Translated-Dubs (cortar o silêncio das pontas e colocar cada voz numa faixa do tamanho do vídeo) e VideoLingo (igualar o volume da dublagem).
+4. **Exportar**: Premiere (XML com um marcador por parágrafo + SRT), legenda SRT, Word e texto.
 
 No Premiere: **Arquivo → Importar** o `.xml`, importe também o `.srt` e arraste para a timeline. Depois é soltar cada áudio do ElevenLabs no início do marcador correspondente.
 
