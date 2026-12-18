@@ -62,6 +62,11 @@ DEFAULT_SETTINGS = {
     "ollama_model": "qwen2.5:7b",
     "auto_translate": True,            # re-adapt a paragraph shortly after the Portuguese changes
     "dub_max_speed": 0.15,             # Edição: how much faster a voice may be played to fit its paragraph (0.15 = 15%)
+    "dub_captions": "",                # Edição: captions burned into the video: "" (none), "limpa", "destaque" or "pop"
+    "dub_music": "",                   # Edição: music bed under the voices (path of an audio file; "" = none)
+    "dub_music_db": -14,               # Edição: music volume in dB (it also goes 12 dB down while someone talks)
+    "dub_tighten": 0,                  # Edição: pauses after the voice longer than this (s) are cut out (0 = keep)
+    "dub_format": "original",          # Edição: "original" or "vertical" (9:16 for Shorts/TikTok/Reels)
     "theme": "dark",                   # dark | light | system (follows Windows)
     "highlight_color": "#facc15",      # marker on the paragraphs already voiced (Texto total / Parágrafos)
     "gmail_address": "",

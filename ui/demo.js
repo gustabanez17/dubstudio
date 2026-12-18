@@ -190,7 +190,8 @@
       voice_audio: async () => { throw new Error("Demo: o áudio toca só no app instalado."); },
       compile_dub: async () => task(async (progress) => {
         for (let p = 1; p <= 5; p++) { progress(`Cortando e montando o vídeo… ${p}/5`); await new Promise((r) => setTimeout(r, 300)); }
-        return { path: "C:\\demo\\video_en_dublado.mp4", folder: "C:\\demo", seconds: 612.4, slowed: 3, sped: 7, missing: 0 };
+        return { path: "C:\\demo\\video_en_dublado.mp4", folder: "C:\\demo", seconds: 612.4, slowed: 3, sped: 7, trimmed: 41.5, missing: 0,
+          checks: [{ ok: true, text: "Imagem e som com a mesma duração (612.4s e 612.4s)" }, { ok: true, text: "Volume no padrão do YouTube: -14.0 LUFS (meta -14)" }, { ok: true, text: "Sem estouro no som: pico -2.3 dB (máximo -1)" }, { ok: false, text: "1 áudio(s) foram gerados antes da última mudança na tradução (a legenda segue o que a voz diz)" }] };
       }),
       list_leads: async () => clone(db.leads), channel_avatar: async () => "", check_hidden_email: async () => false, test_youtube_key: async () => true,
       find_leads: async () => { throw new Error("Demo: a busca de leads precisa da chave do YouTube no app instalado."); },

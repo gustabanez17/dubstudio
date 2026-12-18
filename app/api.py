@@ -835,17 +835,36 @@ class Api:
             raise RuntimeError("Anexe pelo menos um áudio antes de compilar.")
         d = self._voices_dir(job, lang)
         voices = {k: d / v["file"] for k, v in have.items() if (d / v["file"]).exists()}
-        try:
-            speed = float(config.load_settings().get("dub_max_speed", dub.MAX_SPEED))
-        except (TypeError, ValueError):
-            speed = dub.MAX_SPEED
-        out = self._job_dir(job) / lang / f"{_safe(job['title'])}_{lang}_dublado.mp4"
+        tr = job["translations"].get(lang, {})
+        texts = {k: (have[k].get("text") or tr.get(k, "")) for k in voices}  # what the voice says (text when attached)
+        st = config.load_settings()
+
+        def num(key, default, lo, hi):
+            try:
+                return max(lo, min(float(st.get(key, default)), hi))
+            except (TypeError, ValueError):
+                return default
+        captions = st.get("dub_captions") if st.get("dub_captions") in dub.STYLES else ""
+        music = (st.get("dub_music") or "").strip() or None
+        if music and not Path(music).is_file():
+            raise RuntimeError(f"A música de fundo não foi encontrada: {Path(music).name}. Escolha outra ou tire a música.")
+        vertical = st.get("dub_format") == "vertical"
+        out = self._job_dir(job) / lang / f"{_safe(job['title'])}_{lang}_dublado{'_vertical' if vertical else ''}.mp4"
 
         def run(progress):
             res = dub.compile_video(job["video_path"], job["segments"], voices, out, self._job_dir(job) / lang / "compilando",
-                                    max(0.0, min(speed, 0.5)), progress)
+                                    num("dub_max_speed", dub.MAX_SPEED, 0.0, 0.5), progress, texts=texts,
+                                    captions=captions, music=music, music_db=num("dub_music_db", -14.0, -40.0, 0.0),
+                                    tighten=num("dub_tighten", 0.0, 0.0, 30.0), vertical=vertical)
             res["folder"] = str(out.parent)
             res["missing"] = len(job["segments"]) - len(voices)
+            stale = sum(1 for k in voices if have[k].get("text") and tr.get(k, "").strip()
+                        and have[k]["text"].strip() != tr[k].strip())
+            if stale:
+                res["checks"].append({"ok": False, "text": f"{stale} áudio(s) foram gerados antes da última mudança na "
+                                                           "tradução (a legenda segue o que a voz diz)"})
+            if res["missing"]:
+                res["checks"].append({"ok": False, "text": f"{res['missing']} parágrafo(s) sem áudio ficaram em silêncio"})
             return res
         return self._bg(run)
 

@@ -821,6 +821,26 @@ function keyNav(e, t, selector, id) {
 // EDIÇÃO: áudios do ElevenLabs -> vídeo dublado
 // =====================================================================
 const DUB_SPEEDS = [0, 0.05, 0.1, 0.15, 0.2, 0.25];
+const DUB_CAPTIONS = { "": "Sem legenda", limpa: "Limpa (frase em branco)", destaque: "Destaque (palavra em amarelo)", pop: "Pop (colorida, pulando)" };
+const DUB_MUSIC_DB = { "-22": "baixa", "-14": "média", "-9": "alta" };
+const DUB_TIGHTEN = { 0: "manter todas", 3: "cortar acima de 3s", 2: "cortar acima de 2s", 1: "cortar acima de 1s" };
+const DUB_FORMATS = { original: "Original", vertical: "Vertical 9:16 (Shorts, TikTok, Reels)" };
+function dubFinish() {
+  const S = SETTINGS, music = (S.dub_music || "").trim();
+  const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}" ${String(cur) === k ? "selected" : ""}>${esc(v)}</option>`).join("");
+  return `<div class="card efinish">
+    <label title="Legenda gravada no vídeo, no ritmo da voz (estilos do claude-shorts). Um .srt com o tempo do vídeo dublado é salvo junto sempre.">Legenda
+      <select data-dset="dub_captions">${opt(DUB_CAPTIONS, S.dub_captions || "")}</select></label>
+    <label title="Uma trilha por baixo das vozes; ela abaixa sozinha enquanto alguém fala (como o ffmpeg-skill faz) e repete até o fim do vídeo.">Música de fundo
+      <span class="row" style="gap:6px;align-items:center">${music
+        ? `<span class="ename" title="${esc(music)}">🎵 ${esc(music.split(/[\\/]/).pop())}</span><select data-dset="dub_music_db" style="width:auto" title="Volume da música">${opt(DUB_MUSIC_DB, String(S.dub_music_db ?? -14))}</select><button class="btn small" id="ed-music">Trocar</button><button class="btn small" id="ed-nomusic" title="Sem música">✕</button>`
+        : `<button class="btn small" id="ed-music">🎵 Escolher música…</button>`}</span></label>
+    <label title="Quando a voz dublada termina bem antes da próxima fala, o vídeo fica parado em silêncio. Aqui essas pausas são cortadas do vídeo (fica um respiro curto).">Pausas longas depois da fala
+      <select data-dset="dub_tighten">${opt(DUB_TIGHTEN, String(S.dub_tighten ?? 0))}</select></label>
+    <label title="Vertical: o vídeo inteiro no meio, com ele mesmo desfocado atrás preenchendo a tela (1080x1920).">Formato
+      <select data-dset="dub_format">${opt(DUB_FORMATS, S.dub_format || "original")}</select></label>
+  </div>`;
+}
 let LAST_DUB = {};  // "jobId:lang" -> result of the last compilation (path of the video)
 function voiceFit(id, secs) {
   const slot = JOB.slots[id], room = slot.max + 0.1, speed = +(SETTINGS.dub_max_speed ?? 0.15);
@@ -847,8 +867,10 @@ function renderEdit(lang) {
       <span style="margin-left:auto"></span>
       <button class="btn primary" id="ed-compile" ${timed && have ? "" : "disabled"}>🎬 Compilar vídeo em ${esc(name)}</button>
     </div>
-    ${last ? `<div class="card row" style="gap:10px;align-items:center"><span>✅ Vídeo dublado pronto: <b>${esc(last.path.split(/[\\/]/).pop())}</b> <span class="muted small">${last.seconds}s${last.slowed ? ` · ${last.slowed} trecho(s) do vídeo alongado(s)` : ""}${last.missing ? ` · ${last.missing} parágrafo(s) sem áudio ficaram em silêncio` : ""}</span></span>
-      <span style="margin-left:auto"></span><button class="btn small primary" id="ed-open">▶ Abrir vídeo</button><button class="btn small" id="ed-folder">Abrir pasta</button></div>` : ""}
+    ${dubFinish()}
+    ${last ? `<div class="card"><div class="row" style="gap:10px;align-items:center"><span style="flex:1 1 0;min-width:0">✅ Vídeo dublado pronto: <b>${esc(last.path.split(/[\\/]/).pop())}</b> <span class="muted small">${last.seconds}s${last.slowed ? ` · ${last.slowed} trecho(s) do vídeo alongado(s)` : ""}${last.trimmed ? ` · ${last.trimmed}s de pausa cortados` : ""} · legenda .srt salva junto</span></span>
+      <span style="display:flex;gap:6px;flex-shrink:0"><button class="btn small primary" id="ed-open">▶ Abrir vídeo</button><button class="btn small" id="ed-folder">Abrir pasta</button></span></div>
+      ${(last.checks || []).length ? `<ul class="echecks">${last.checks.map((c) => `<li class="${c.ok ? "" : "txt-yellow"}">${c.ok ? "✓" : "⚠"} ${esc(c.text)}</li>`).join("")}</ul>` : ""}</div>` : ""}
     <div class="elist">
       <div class="ehead"><span>#</span><span>Fala em ${esc(name)} (último texto salvo)</span><span>Áudio do ElevenLabs</span></div>
       ${JOB.segments.map((s, i) => {
@@ -867,6 +889,13 @@ function renderEdit(lang) {
     </div>`;
   const reload = async () => { JOB.dubs = (await call("get_job", JOB.id)).dubs; renderEdit(lang); };
   $("#ed-speed").onchange = async (e) => { SETTINGS.dub_max_speed = +e.target.value; await call("save_settings", { dub_max_speed: +e.target.value }, {}); renderEdit(lang); };
+  const saveDub = async (patch) => { Object.assign(SETTINGS, patch); await call("save_settings", patch, {}); renderEdit(lang); };
+  $$("[data-dset]").forEach((el) => (el.onchange = () => {
+    const k = el.dataset.dset;
+    saveDub({ [k]: ["dub_music_db", "dub_tighten"].includes(k) ? +el.value : el.value });
+  }));
+  $("#ed-music").onclick = async () => { const f = await call("pick_files", "audio", false); if (f.length) saveDub({ dub_music: f[0] }); };
+  if ($("#ed-nomusic")) $("#ed-nomusic").onclick = () => saveDub({ dub_music: "" });
   $("#ed-many").onclick = async () => {
     const files = await call("pick_files", "audio", true); if (!files.length) return;
     const r = await call("attach_voices", JOB.id, lang, files, null);
